@@ -1,0 +1,442 @@
+/* MyStrow Race : charte MyStrow (noir chaud, jaune #E2CE16, Bebas Neue) dans le bandeau,
+   et un univers de jeu pour le reste : couleurs vives, boutons « caoutchouc » qui s'enfoncent. */
+@font-face { font-family: 'Bebas Neue'; font-weight: 400; font-display: swap; src: url('fonts/bebas-neue.woff2') format('woff2'); }
+@font-face { font-family: 'Barlow Condensed'; font-weight: 600; font-display: swap; src: url('fonts/barlow-condensed-600.woff2') format('woff2'); }
+@font-face { font-family: 'Barlow Condensed'; font-weight: 700; font-display: swap; src: url('fonts/barlow-condensed-700.woff2') format('woff2'); }
+
+:root {
+  --encre: #1d1a14; --encre2: #2b271f; --creme: #fff7e6; --papier: #ffffff; --doux: #7b7262; --trait: #efe3c8;
+  --jaune: #E2CE16; --soleil: #ffd21f; --violet: #7c4dff; --vert: #1fbf5b; --orange: #ff7a1a; --rouge: #ff3d57;
+  --bleu: #2f80ff; --rose: #ff4fa3; --turquoise: #10c2ad; --gris: #8a8173;
+  --c: var(--violet);                                     /* couleur de l'onglet ouvert */
+  --titre: 'Bebas Neue', 'Barlow Condensed', Impact, sans-serif;
+  --texte: 'Barlow Condensed', 'Segoe UI', Roboto, sans-serif;
+}
+[data-couleur="violet"] { --c: var(--violet); } [data-couleur="vert"] { --c: var(--vert); }
+[data-couleur="orange"] { --c: var(--orange); } [data-couleur="soleil"] { --c: #f2b705; }
+[data-couleur="bleu"] { --c: var(--bleu); } [data-couleur="gris"] { --c: var(--gris); }
+[data-couleur="rouge"] { --c: var(--rouge); } [data-couleur="rose"] { --c: var(--rose); }
+
+/* teintes dérivées recalculées sur chaque élément, d'après SA couleur --c */
+* { box-sizing: border-box; --fonce: color-mix(in srgb, var(--c) 68%, black); --pale: color-mix(in srgb, var(--c) 14%, white); }
+html, body { margin: 0; height: 100%; }
+body {
+  font: 600 19px/1.35 var(--texte); color: var(--encre); display: flex; flex-direction: column;
+  -webkit-tap-highlight-color: transparent; user-select: none;
+  background-color: var(--creme);
+  /* confettis discrets en fond */
+  background-image:
+    radial-gradient(circle at 12px 12px, color-mix(in srgb, var(--rose) 22%, transparent) 3px, transparent 4px),
+    radial-gradient(circle at 52px 38px, color-mix(in srgb, var(--bleu) 18%, transparent) 3px, transparent 4px),
+    radial-gradient(circle at 30px 70px, color-mix(in srgb, var(--soleil) 35%, transparent) 3px, transparent 4px);
+  background-size: 84px 84px;
+}
+input, select, textarea { user-select: text; }
+
+/* ---------------------------------------------------------------- bandeau MyStrow */
+header { display: flex; align-items: center; gap: 12px; padding: 10px 18px; background: var(--encre); color: #f4f1e8; flex-wrap: wrap; }
+.marque { font-family: var(--titre); font-size: 30px; letter-spacing: 1px; line-height: 1; display: flex; align-items: baseline; gap: 6px; }
+.marque small { font-size: 18px; color: #b7ae9d; letter-spacing: 2px; }
+.marque b { color: var(--jaune); font-weight: 400; }
+.marque .drapeau { font-size: 26px; align-self: center; }
+.espace { flex: 1; }
+header select { width: auto; min-width: 220px; margin: 0; background: var(--encre2); color: #f4f1e8; border-color: #3b362c; }
+.pastille { padding: 8px 14px; border-radius: 999px; background: var(--encre2); color: #b7ae9d; font-size: 16px; display: inline-flex; gap: 8px; align-items: center; }
+.pastille::before { content: ''; width: 10px; height: 10px; border-radius: 50%; background: #6b6457; }
+.pastille.ok { color: #c9f7d8; } .pastille.ok::before { background: var(--vert); box-shadow: 0 0 0 4px #1fbf5b33; }
+.pastille.attention { color: #ffd9b8; } .pastille.attention::before { background: var(--orange); }
+header button { --c: var(--jaune); color: var(--encre); }
+header button.discret { --c: #3b362c; color: #f4f1e8; }
+
+/* ---------------------------------------------------------------- onglets */
+nav { display: flex; gap: 10px; padding: 14px 18px 4px; overflow-x: auto; }
+nav button {
+  --c: var(--gris); display: flex; align-items: center; gap: 8px; white-space: nowrap;
+  background: var(--papier); color: var(--encre); font-family: var(--titre); font-size: 24px; letter-spacing: .5px;
+  padding: 10px 18px 8px; border-radius: 18px; border: 3px solid var(--trait); box-shadow: 0 5px 0 var(--trait);
+}
+nav button .ico { font-size: 24px; line-height: 1; }
+nav button.actif { background: var(--c); color: #fff; border-color: var(--fonce); box-shadow: 0 5px 0 var(--fonce); }
+nav button:active { transform: translateY(3px); box-shadow: 0 2px 0 var(--fonce); }
+
+main { flex: 1; overflow: auto; padding: 14px 18px 24px; }
+.page { display: none; }
+.page.actif { display: block; animation: arrive .25s ease-out; }
+/* page qui attend la borne principale : seul le message reste */
+.page > .garde { display: none; text-align: center; max-width: 560px; margin: 30px auto; }
+.page.bloquee > .garde { display: block; }
+.page.bloquee > :not(.garde) { display: none; }
+.garde .grand { margin-top: 18px; }
+@keyframes arrive { from { opacity: 0; transform: translateY(8px); } }
+.colonnes { display: grid; grid-template-columns: minmax(300px, 1fr) 1.5fr; gap: 18px; align-items: start; }
+@media (max-width: 900px) { .colonnes { grid-template-columns: 1fr; } }
+
+.carte { background: var(--papier); border-radius: 26px; padding: 22px; border: 3px solid var(--trait); box-shadow: 0 8px 0 var(--trait); }
+.carte.couleur { background: var(--pale); border-color: color-mix(in srgb, var(--c) 35%, white); box-shadow: 0 8px 0 color-mix(in srgb, var(--c) 35%, white); }
+h2 { margin: 0 0 14px; font-family: var(--titre); font-weight: 400; font-size: 34px; letter-spacing: .5px; line-height: 1; color: var(--fonce); }
+h3 { margin: 22px 0 6px; font-family: var(--titre); font-weight: 400; font-size: 24px; color: var(--fonce); }
+.compte { display: inline-block; background: var(--c); color: #fff; border-radius: 999px; font-size: 20px; padding: 2px 12px 0; vertical-align: middle; }
+.aide { color: var(--doux); font-size: 17px; margin: 12px 0 0; font-weight: 600; }
+.ligne { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.flex { flex: 1; }
+
+/* ---------------------------------------------------------------- champs */
+label { display: block; margin-bottom: 14px; font-size: 16px; color: var(--doux); text-transform: uppercase; letter-spacing: .5px; }
+label.case { display: flex; gap: 12px; align-items: center; color: var(--encre); font-size: 19px; text-transform: none; letter-spacing: 0; }
+input, select {
+  display: block; width: 100%; margin-top: 6px; padding: 14px 16px; font: 700 22px var(--texte); color: var(--encre);
+  background: var(--papier); border: 3px solid var(--trait); border-radius: 16px; outline: none;
+}
+input:focus, select:focus { border-color: var(--c); box-shadow: 0 0 0 5px color-mix(in srgb, var(--c) 18%, transparent); }
+input[type=checkbox] { width: 30px; height: 30px; margin: 0; accent-color: var(--c); flex: none; }
+input[type=color] { padding: 4px; height: 56px; }
+input.court { width: 100px; display: inline-block; margin: 0; }
+
+/* ---------------------------------------------------------------- boutons caoutchouc */
+button, .bouton {
+  font: 400 24px var(--titre); letter-spacing: .5px; border: 0; border-radius: 18px; padding: 12px 22px 9px; cursor: pointer;
+  background: var(--c); color: #fff; display: inline-block;
+  box-shadow: 0 6px 0 var(--fonce), 0 10px 18px rgba(60, 40, 0, .12);
+  transition: transform .06s, box-shadow .06s;
+}
+button:active:not(:disabled), .bouton:active { transform: translateY(5px); box-shadow: 0 1px 0 var(--fonce); }
+button:disabled { opacity: .5; cursor: default; }
+button.petit, .bouton.petit { padding: 9px 16px 7px; font-size: 20px; border-radius: 14px; box-shadow: 0 4px 0 var(--fonce); }
+button.discret, .bouton.discret { --c: #f1e7d1; color: var(--encre); --fonce: #d9cbaa; }
+button.danger { --c: var(--rouge); }
+button.grand { width: 100%; padding: 20px 20px 16px; font-size: 36px; margin-top: 8px; border-radius: 22px; box-shadow: 0 8px 0 var(--fonce), 0 14px 24px rgba(60,40,0,.15); }
+button.vert { --c: var(--vert); }
+button.attente { animation: respire 1s ease-in-out infinite; }
+@keyframes respire { 50% { filter: brightness(1.15); transform: scale(1.02); } }
+
+.choix { display: inline-flex; background: #f1e7d1; border-radius: 18px; padding: 5px; margin-bottom: 14px; gap: 4px; }
+.choix button { background: none; color: var(--doux); box-shadow: none; padding: 8px 18px 6px; font-size: 22px; }
+.choix button.actif { background: var(--c); color: #fff; box-shadow: 0 4px 0 var(--fonce); }
+
+.message { margin-top: 14px; min-height: 1.4em; font-size: 21px; font-weight: 700; }
+.message.ok { color: var(--vert); } .message.erreur { color: var(--rouge); } .message.info { color: var(--fonce); }
+.grandmsg { font-family: var(--titre); font-weight: 400; font-size: 38px; line-height: 1.05; }
+
+/* ---------------------------------------------------------------- tableaux */
+.tableau table { width: 100%; border-collapse: separate; border-spacing: 0 8px; font-size: 21px; }
+.tableau th { text-align: left; color: var(--doux); font-weight: 700; font-size: 15px; text-transform: uppercase; letter-spacing: .5px; padding: 0 10px; }
+.tableau td { padding: 10px; background: #fffaf0; vertical-align: middle; }
+.tableau td:first-child { border-radius: 14px 0 0 14px; } .tableau td:last-child { border-radius: 0 14px 14px 0; }
+.tableau tr.surligne td { background: var(--pale); }
+.tableau .vide { color: var(--doux); padding: 26px 0; text-align: center; font-size: 22px; }
+.num { font-variant-numeric: tabular-nums; }
+.etiquette { display: inline-block; padding: 3px 12px 2px; border-radius: 999px; font-size: 17px; font-weight: 700; background: #f1e7d1; color: var(--doux); margin: 2px 2px 2px 0; }
+.etiquette.ok { color: #0f7a3a; background: #d8f7e4; }
+.etiquette.erreur { color: #c41d36; background: #ffe0e5; }
+.etiquette.attention { color: #b4520a; background: #ffe8d2; }
+td button { font-size: 18px; padding: 6px 12px 4px; }
+
+/* avatars de joueurs */
+.avatar { width: 46px; height: 46px; border-radius: 50%; display: inline-grid; place-items: center; flex: none;
+          font: 400 28px/1 var(--titre); color: #fff; background: var(--ac, var(--violet)); box-shadow: inset 0 -4px 0 rgba(0,0,0,.18); }
+.joueur { display: flex; align-items: center; gap: 12px; }
+.joueur .nom { font-size: 23px; font-weight: 700; line-height: 1.1; }
+.joueur .sous { font-size: 16px; color: var(--doux); }
+
+/* grille des inscrits */
+.grille { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; }
+.fiche { background: #fffaf0; border: 3px solid var(--trait); border-radius: 20px; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+.fiche .actions { display: flex; gap: 8px; }
+.fiche .actions button { flex: 1; font-size: 17px; padding: 6px 8px 4px; }
+.dossard { margin-left: auto; font: 400 26px var(--titre); color: var(--doux); }
+
+/* ---------------------------------------------------------------- arrivée */
+.resultat { position: relative; overflow: hidden; border-radius: 26px; padding: 30px 24px; background: #fffaf0; text-align: center;
+            min-height: 380px; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 12px; }
+.resultat.vide { color: var(--doux); font-size: 28px; }
+.resultat.vide .grosico { font-size: 90px; animation: flotte 2.4s ease-in-out infinite; }
+@keyframes flotte { 50% { transform: translateY(-10px) rotate(-4deg); } }
+.resultat .nom { font: 400 58px/1 var(--titre); letter-spacing: 1px; }
+.resultat .temps { font: 400 120px/0.9 var(--titre); font-variant-numeric: tabular-nums; color: var(--encre); text-shadow: 0 6px 0 color-mix(in srgb, var(--c) 30%, transparent); }
+.resultat .rang { font: 400 34px var(--titre); color: var(--fonce); }
+.resultat .medaille { font-size: 84px; line-height: 1; animation: rebond .6s cubic-bezier(.3,1.6,.5,1); }
+@keyframes rebond { from { transform: scale(.2) rotate(-30deg); } }
+.resultat.bon { --c: var(--vert); background: #e6faee; }
+.resultat.incomplet { --c: var(--orange); background: #fff0e0; }
+.resultat.refus { --c: var(--rouge); background: #ffe6ea; }
+.bornes { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
+.borne { width: 58px; height: 58px; border-radius: 50%; display: grid; place-items: center; font: 400 30px/1 var(--titre);
+         background: #fff; color: var(--doux); border: 4px dashed #e3c9b9; }
+.borne.ok { background: var(--vert); color: #fff; border: 0; box-shadow: inset 0 -5px 0 rgba(0,0,0,.18), 0 4px 0 #13863f; animation: pop .35s backwards; }
+.borne.manque { color: var(--rouge); border-color: var(--rouge); }
+@keyframes pop { from { transform: scale(0); } 70% { transform: scale(1.15); } }
+
+.confetti { position: absolute; top: -20px; width: 12px; height: 18px; border-radius: 3px; animation: tombe 2.2s ease-in forwards; pointer-events: none; }
+@keyframes tombe { to { transform: translateY(520px) rotate(720deg); opacity: 0; } }
+
+/* ---------------------------------------------------------------- classement : podium */
+.podium { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 14px; align-items: end; margin: 6px 0 18px; }
+.marche { text-align: center; }
+.marche .bloc { border-radius: 20px 20px 10px 10px; color: #fff; font: 400 64px/1 var(--titre); padding-top: 14px;
+                box-shadow: inset 0 -8px 0 rgba(0,0,0,.18); }
+.marche.p1 .bloc { background: #f2b705; height: 150px; } .marche.p2 .bloc { background: #9aa6b8; height: 110px; } .marche.p3 .bloc { background: #d9823b; height: 84px; }
+.marche .qui { font: 400 30px/1.05 var(--titre); margin-bottom: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.marche .chrono { color: var(--doux); font-size: 20px; margin-bottom: 8px; }
+.marche .medaille { font-size: 44px; }
+.marche.vide .bloc { background: #eee3cc; }
+
+/* ---------------------------------------------------------------- départ : compte à rebours */
+#rebours { position: fixed; inset: 0; background: rgba(29, 26, 20, .88); display: grid; place-items: center; z-index: 50; }
+#rebours[hidden] { display: none; }
+#rebours span { font: 400 min(60vh, 420px)/1 var(--titre); color: var(--soleil); text-shadow: 0 14px 0 #b38a00; animation: zoom .9s ease-out; }
+#rebours span.go { color: var(--vert); text-shadow: 0 14px 0 #13863f; }
+@keyframes zoom { from { transform: scale(2.2); opacity: 0; } 30% { opacity: 1; } to { transform: scale(.9); } }
+
+/* ---------------------------------------------------------------- divers */
+.info { font-size: 19px; line-height: 1.7; }
+.cle { font-family: ui-monospace, Consolas, monospace; font-size: 16px; background: #fffaf0; padding: 12px; border-radius: 12px; margin-bottom: 10px; word-break: break-all; border: 2px dashed var(--trait); }
+
+#sim { position: fixed; right: 18px; bottom: 18px; width: 310px; background: var(--papier); border: 3px dashed var(--orange);
+       border-radius: 22px; padding: 14px; box-shadow: 0 14px 40px rgba(60,40,0,.25); max-height: 72vh; overflow: auto; --c: var(--orange); z-index: 20; }
+#sim h3 { margin: 0 0 8px; color: var(--orange); }
+#simBadges button { display: block; width: 100%; text-align: left; margin-bottom: 8px; font-size: 18px; }
+#simBadges button.pose { --c: var(--orange); color: #fff; --fonce: #c45500; }
+
+#toast { position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%) translateY(20px); background: var(--encre); color: #fff;
+         padding: 14px 24px; border-radius: 18px; font-size: 21px; font-weight: 700; opacity: 0; transition: .25s; pointer-events: none; max-width: 90vw; z-index: 60; }
+#toast.visible { opacity: 1; transform: translateX(-50%); }
+
+/* retouches : actions secondaires discrètes, médailles lisibles dans le classement */
+.fiche .actions button.danger { --c: #fff; --fonce: #f3c3cb; color: var(--rouge); }
+.tableau td.num b { font-size: 28px; }
+
+/* ---------------------------------------------------------------- mon kit */
+.branchee { display: flex; flex-direction: column; align-items: center; gap: 14px; text-align: center; }
+.branchee .vide { color: var(--doux); font-size: 24px; padding: 30px 0 10px; }
+.branchee .grosico { font-size: 80px; animation: flotte 2.4s ease-in-out infinite; }
+.jeton { width: 150px; height: 150px; border-radius: 50%; display: grid; place-items: center; color: #fff;
+         font: 400 92px/1 var(--titre); background: var(--c); box-shadow: inset 0 -10px 0 rgba(0,0,0,.2), 0 10px 0 var(--fonce); }
+.jeton.principale { --c: var(--encre); color: var(--jaune); font-size: 74px; }
+.jeton.inconnu { --c: #c9bda4; }
+.jeton.petit { width: 64px; height: 64px; font-size: 40px; box-shadow: inset 0 -5px 0 rgba(0,0,0,.2); }
+.jeton.petit.principale { font-size: 34px; }
+.etat-borne { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+.numeros { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; width: 100%; }
+.numeros button { font-size: 34px; padding: 12px 0 8px; }
+.numeros button.pris { --c: #f1e7d1; --fonce: #d9cbaa; color: var(--doux); }
+.numeros button.actuel { --c: var(--vert); }
+.kit-grille { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 12px; }
+.kit-grille .fiche { flex-direction: row; align-items: center; }
+.kit-grille .fiche .nom { font: 400 26px/1 var(--titre); }
+
+/* ---------------------------------------------------------------- assistant « Paramétrer mon kit » */
+#assistant { position: fixed; inset: 0; z-index: 40; background: rgba(29, 26, 20, .55); display: grid; place-items: center; padding: 16px; }
+#assistant[hidden] { display: none; }
+#question { position: fixed; inset: 0; z-index: 50; background: rgba(29, 26, 20, .55); display: grid; place-items: center; padding: 16px; }
+#question[hidden] { display: none; }
+#question .assistant-boite { width: min(620px, 100%); animation: rebond .45s cubic-bezier(.3,1.6,.5,1); }
+#question .as-actions button { flex: 1; min-width: 200px; }
+/* onglets verrouillés pendant la course */
+#onglets button.verrou { opacity: .45; filter: grayscale(.6); }
+#onglets button.verrou .ico::after { content: '🔒'; font-size: .7em; margin-left: 2px; }
+.assistant-boite { position: relative; width: min(760px, 100%); max-height: 100%; overflow: auto; background: var(--creme);
+                   border-radius: 32px; padding: 30px 28px; border: 4px solid #fff; box-shadow: 0 14px 0 var(--fonce), 0 30px 60px rgba(0,0,0,.3);
+                   text-align: center; animation: arrive .3s ease-out; }
+.assistant-boite .fermer { position: absolute; top: 14px; right: 14px; }
+.as-etapes { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; margin-bottom: 22px; }
+.as-etapes .jeton.petit { width: 48px; height: 48px; font-size: 30px; --c: #e7dcc4; color: #fff; }
+.as-etapes .jeton.petit.principale { --c: #e7dcc4; color: #fff; font-size: 26px; }
+.as-etapes .jeton.petit.fait { --c: var(--vert); }
+.as-etapes .jeton.petit.encours { --c: var(--rose); outline: 4px solid color-mix(in srgb, var(--c) 35%, transparent); outline-offset: 3px; animation: respire 1.2s infinite; }
+.as-titre { font: 400 54px/1 var(--titre); color: var(--encre); margin: 8px 0 10px; }
+.as-texte { font-size: 24px; color: var(--doux); margin: 0 0 20px; }
+.as-illus { font-size: 110px; line-height: 1; margin: 4px 0 8px; }
+.as-illus.bouge { animation: flotte 2.2s ease-in-out infinite; }
+.as-illus.pop { animation: rebond .6s cubic-bezier(.3,1.6,.5,1); }
+.compteur { display: inline-flex; align-items: center; gap: 18px; margin: 8px 0 24px; }
+.compteur button { width: 72px; height: 72px; padding: 0; font-size: 48px; border-radius: 50%; }
+.compteur .valeur { font: 400 110px/1 var(--titre); min-width: 130px; color: var(--c); }
+.as-actions { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; margin-top: 18px; }
+
+/* ---------------------------------------------------------------- mon kit, version simple (27/11) */
+/* liste façon téléphone (02/12) */
+.kit-tete { margin-bottom: 22px; }
+.kit-tete h2 { margin: 0; }
+.kit-tete button { margin: 0; }
+.kit-liste { display: flex; flex-direction: column; gap: 10px; }
+.kit-ligne { display: flex; align-items: center; gap: 14px; width: 100%; margin: 0; padding: 10px 16px; text-align: left;
+             background: #fffaf0; color: var(--encre); border: 3px solid var(--trait); border-radius: 20px;
+             box-shadow: 0 4px 0 var(--trait); font: inherit; cursor: pointer; }
+button.kit-ligne:active:not(:disabled) { transform: translateY(2px); box-shadow: 0 2px 0 var(--trait); }
+.kit-ligne .jeton.petit { width: 52px; height: 52px; font-size: 32px; flex: none; }
+.kit-ligne .jeton.petit.principale { font-size: 28px; }
+.kit-ligne.p { border-color: #e9d77a; background: #fffbe0; box-shadow: 0 4px 0 #e9d77a; }
+.kit-ligne.vide { border-style: dashed; background: transparent; box-shadow: none; }
+.kit-ligne.vide .jeton { --c: #e7dcc4; color: #fff; box-shadow: none; }
+.kit-ligne.vide .kit-nom { color: var(--doux); }
+.kit-nom { flex: 1; display: flex; flex-direction: column; gap: 4px; font: 400 28px/1 var(--titre); }
+.kit-nom small { font: 600 15px/1.2 var(--texte, inherit); color: var(--doux); }
+.kit-nom small:empty { display: none; }
+.kit-ligne .fleche { font-size: 34px; color: var(--doux); line-height: 1; }
+.kit-ligne.en-usb { border-color: var(--vert); box-shadow: 0 4px 0 color-mix(in srgb, var(--vert) 55%, #000); }
+.kit-ligne.vide.en-usb { border-style: solid; background: #f0fff4; }
+.kit-ligne .branche { flex: none; white-space: nowrap; font: 700 14px/1 var(--texte); color: #0f7a3a;
+                      background: none; padding: 0; margin: 0; }
+.kit-ligne .branche::before { content: ''; display: inline-block; width: 8px; height: 8px; border-radius: 50%;
+                              background: var(--vert); margin-right: 6px; vertical-align: 1px; }
+.kit-rien { color: var(--doux); font-weight: 600; padding: 8px 4px; }
+.vignettes { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 14px; margin: 6px 0 22px; }
+.vignette { position: relative; background: #fffaf0; border: 3px solid var(--trait); border-radius: 24px; padding: 18px 10px 14px;
+            display: flex; flex-direction: column; align-items: center; gap: 8px; box-shadow: 0 6px 0 var(--trait); color: var(--encre); }
+.vignette .jeton { width: 84px; height: 84px; font-size: 54px; box-shadow: inset 0 -6px 0 rgba(0,0,0,.2); }
+.vignette .jeton.principale { font-size: 46px; }
+.vignette .nom { font: 400 26px/1 var(--titre); }
+.vignette.p { border-color: #e9d77a; background: #fffbe0; }
+.vignette.choisir { cursor: pointer; }
+.vignette.choisir:active { transform: scale(.96); }
+.vignette.vide { border-style: dashed; background: transparent; box-shadow: none; cursor: pointer; font: inherit; }
+.vignette.vide .jeton { --c: #e7dcc4; color: #fff; box-shadow: none; }
+.vignette.vide .nom { color: var(--doux); }
+.jeton.plus { --c: var(--rose); }
+.kit-actions { display: flex; gap: 14px; flex-wrap: wrap; align-items: center; }
+.kit-actions .grand { width: auto; flex: 1; min-width: 260px; margin: 0; }
+.as-illus .jeton { margin: 0 auto; }
+
+/* Inscription : « Tout effacer » à droite du titre (02/12) */
+.ins-tete { margin-bottom: 14px; }
+.ins-tete h2 { margin: 0; }
+#insEffacer, .raz { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+#insEffacer button, .raz button { margin: 0; }
+.ins-sur { font-weight: 700; color: var(--rouge); }
+
+/* Arrivée & classement (02/12) : lignes du classement à toucher ; sans la principale, le classement reste visible */
+.tableau tr.cliquable { cursor: pointer; }
+.tableau tr.cliquable:hover td { background: var(--pale); }
+#arrivee.bloquee > .colonnes { display: block; }
+#arrivee.bloquee .arr-resultat { display: none; }
+
+/* Départ : choix du jeu en 3 grosses cartes (02/12) */
+.jeux { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 14px; }
+.jeu { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 14px 10px 12px; margin: 0;
+       background: #fffaf0; color: var(--texte, #222); border: 3px solid #f1e7d1; box-shadow: none; text-transform: none; }
+.jeu b { font-size: 22px; } .jeu small { font-size: 15px; line-height: 1.2; color: var(--doux); font-weight: 600; }
+.jeu .jeu-ico { font-size: 34px; line-height: 1; }
+.jeu.actif { border-color: var(--c); background: var(--pale); box-shadow: 0 4px 0 var(--fonce); }
+.jeu:disabled { opacity: .35; }
+.dep-limite { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; font-weight: 700; }
+.dep-limite span { display: flex; align-items: center; gap: 6px; }
+@media (max-width: 520px) { .jeux { grid-template-columns: 1fr; } .jeu { flex-direction: row; text-align: left; } .jeu small { flex: 1; } }
+
+/* Mettre les bornes à l'heure (02/12) */
+.h-bornes { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin: 14px 0; }
+.h-borne { padding: 6px 12px; border-radius: 14px; background: #f1e7d1; font-weight: 700; }
+.h-borne.ok { background: var(--pale); color: var(--fonce); }
+.kit-tete { flex-wrap: wrap; gap: 8px; }
+
+/* Équipes de couleur (inscription) et battle royale (02/12) */
+.champ { display: block; margin: 10px 0; font-weight: 700; }
+.equipes { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.equipe { margin: 0; padding: 8px 12px 6px; font-size: 18px; background: #fffaf0; color: var(--texte, #222);
+          border: 3px solid color-mix(in srgb, var(--eq) 40%, white); box-shadow: none; text-transform: none; }
+.equipe.actif { background: color-mix(in srgb, var(--eq) 22%, white); border-color: var(--eq); }
+.carte-bornes { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 16px; }
+.carte-bornes .bb { width: 54px; height: 54px; border-radius: 16px; display: grid; place-items: center; font-weight: 800;
+                    font-size: 22px; background: #f1f5f9; color: #475569; border: 3px solid #e2e8f0; }
+.carte-bornes .bb.prise { color: #fff; border-color: rgba(0,0,0,.15); }
+/* relevé de fin de battle (07/12/2026) : on touche une borne pour changer sa couleur */
+.carte-bornes button.bb { font: inherit; font-weight: 800; font-size: 1.15rem; cursor: pointer; transition: transform .1s; }
+.carte-bornes button.bb:active { transform: scale(.92); }
+.releve { margin: 4px 0; padding: 10px 14px; border-radius: 14px; background: #fff7e0; border: 2px dashed #f0c040; }
+.releve.fait { background: #e8f8ec; border: 2px solid #5cc77a; }
+.pastille-eq { display: inline-block; width: 14px; height: 14px; border-radius: 50%; margin-right: 6px; vertical-align: -1px; }
+
+/* version de l'appli, à côté du nom */
+/* version : même police et même ligne de base que « MYSTROW », en plus discret */
+.version-appli { margin-left: 4px; font: 400 18px/1 var(--titre); letter-spacing: 2px; color: #b7ae9d; opacity: .7; }
+/* Mon kit : firmware sous « branchée », bandeau de mise à jour, sauvegarde en bas */
+.branche-bloc { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; flex: none; }
+.kit-ligne small.fw { font: 600 12px/1 var(--texte); color: var(--doux); white-space: nowrap; }
+.kit-ligne small.fw.vieux { color: #c76a00; }
+.kit-ligne .maj-btn { flex: none; margin-left: 10px; padding: 8px 14px 6px; border-radius: 12px; background: #22b35e; color: #fff;
+  font: 400 18px/1 var(--titre); box-shadow: 0 3px 0 #15803f; cursor: pointer; }
+.branche-bloc.maj { min-width: 160px; font: 700 16px/1 var(--texte); color: #15803f; }
+.branche-bloc.maj progress { width: 160px; height: 12px; }
+.branche-bloc.maj small { font: 600 11px/1 var(--texte); color: var(--doux); }
+#btnSimuler[hidden] { display: none; }
+/* Inscription : propositions de prénoms (même allure que les équipes) */
+.idees .equipe { --eq: #7c4dff; }
+.idees .equipe:hover { border-color: #7c4dff; }
+.idees .autres { color: #7c4dff; }
+#claVue[hidden] { display: none; }
+#btnReveler[hidden] { display: none; }
+/* orientation : rang et points sous le numéro de la borne */
+.borne { position: relative; }
+.borne small { position: absolute; bottom: -18px; left: 50%; transform: translateX(-50%); white-space: nowrap;
+  font: 700 14px/1 var(--texte); color: var(--encre); }
+.dep-limite[hidden] { display: none; }   /* sinon « display: flex » montre le temps de jeu en contre la montre */
+/* Inscription : couleur d'équipe de chaque joueur (pastilles à toucher) */
+.pastilles-eq { display: flex; gap: 6px; margin: 4px 0 2px; }
+.pastilles-eq .pe { width: 30px; height: 30px; padding: 0; border-radius: 50%; background: var(--eq); border: 3px solid #fff;
+  box-shadow: 0 2px 0 rgba(0,0,0,.15); font-size: 15px; color: #8a8173; opacity: .55; }
+.pastilles-eq .pe.actif { opacity: 1; outline: 3px solid var(--eq); outline-offset: 2px; transform: scale(1.1); }
+.dep-qui { font-size: 20px; margin: 0 0 12px; }
+.dep-qui small { color: var(--doux); font-size: 16px; }
+.dep-pb { color: var(--rouge); }
+/* « sans équipe » (∅) bien visible quand il est choisi : c'est le choix par défaut */
+.pastilles-eq .pe[data-eq=""].actif { background: #fff; color: var(--encre); font-weight: 700; outline-color: #b9ad94; }
+/* Départ : mémo « ce que disent les bornes », à lire aux joueurs */
+.memo-bornes { margin-top: 16px; padding: 14px 16px; border-radius: 20px; background: #fff; border: 3px dashed var(--trait); }
+.memo-bornes h3 { margin: 0 0 10px; }
+.memo { display: flex; align-items: center; gap: 14px; padding: 10px 12px; border-radius: 14px; margin-bottom: 8px; font-size: 19px; }
+.memo b { display: block; font-size: 22px; }
+.memo.ok { background: #e6f8ee; } .memo.ko { background: #ffe9ec; }
+.memo .led { width: 34px; height: 34px; border-radius: 50%; flex: none; }
+.memo .led.vert { background: var(--vert); box-shadow: 0 0 0 6px #1fbf5b33; }
+.memo .led.rouge { background: var(--rouge); box-shadow: 0 0 0 6px #ff3d5733; animation: clignote2 1.6s infinite; }
+@keyframes clignote2 { 0%, 20%, 40%, 100% { opacity: 1; } 10%, 30% { opacity: .2; } }
+.memo-bornes .aide { margin: 6px 0 0; }
+/* Grande annonce (« C'est parti ! ») : décompte 5, 4, 3, 2, 1 + barre qui se vide */
+#annonce { position: fixed; inset: 0; z-index: 45; background: rgba(29, 26, 20, .55); display: grid; place-items: center; padding: 16px; cursor: pointer; }
+#annonce[hidden] { display: none; }
+#annonce .assistant-boite { width: min(680px, 100%); overflow: hidden; animation: rebond .45s cubic-bezier(.3,1.6,.5,1); }
+#annonce .as-titre { font-size: 70px; color: var(--c); }
+.annonce-fin { display: flex; align-items: center; gap: 14px; margin: 10px 20px 4px; }
+.annonce-n { width: 54px; height: 54px; flex: none; border-radius: 50%; display: grid; place-items: center; background: var(--c); color: #fff;
+  font: 400 34px/1 var(--titre); box-shadow: 0 4px 0 var(--fonce); }
+.annonce-n.tic { animation: pop .35s cubic-bezier(.3,1.6,.5,1); }
+.annonce-barre { flex: 1; height: 14px; border-radius: 99px; background: var(--pale); overflow: hidden; }
+.annonce-barre i { display: block; height: 100%; background: var(--c); border-radius: 99px; animation: videBarre linear forwards; }
+@keyframes videBarre { from { width: 100%; } to { width: 0; } }
+#btnArreter[hidden], #arrArretee[hidden] { display: none; }
+/* « Arrêter la course » dans le bandeau : rouge, et une pastille qui respire tant que la course tourne */
+header #btnArreter { --c: var(--rouge); color: #fff; font-size: 22px; padding: 10px 20px 8px; animation: respire 2.4s ease-in-out infinite; }
+header #arrArretee { color: #ffd9b8; }
+/* Inscription : la fiche du bracelet qu'on vient de poser s'allume */
+.fiche.vue { outline: 4px solid var(--violet); outline-offset: 3px; background: #f1ebff; animation: ficheVue .8s cubic-bezier(.3,1.6,.5,1), respire 1.4s .8s ease-in-out infinite; }
+@keyframes ficheVue { from { transform: scale(.85); } 60% { transform: scale(1.06); } }
+.dep-heure { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; } .dep-heure span { flex: 1; }
+/* Mise à jour d'une borne : le reste est grisé et ne répond plus */
+.kit-ligne.grise { opacity: .35; filter: grayscale(1); pointer-events: none; }
+body.maj-en-cours #onglets, body.maj-en-cours header button, body.maj-en-cours .kit-tete button { opacity: .35; pointer-events: none; }
+.maj-attente { margin-bottom: 12px; animation: respire 1.6s ease-in-out infinite; }
+/* Départ : « les bornes de parcours doivent être bleues (blanches en battle), sinon Synchroniser » */
+.dep-chrono { font: 400 64px/1 var(--titre); letter-spacing: 3px; text-align: center; margin: 6px 0 12px; padding: 12px 10px 6px;
+  border-radius: 18px; background: #1f2937; color: #fde047; }
+.dep-chrono small { display: block; font: 600 15px/1.2 inherit; letter-spacing: 0; color: #fff9; margin-bottom: 4px; }
+.dep-chrono.presque { background: var(--rouge); color: #fff; animation: respire 1s ease-in-out infinite; }
+.dep-chrono[hidden] { display: none; }
+.dep-couleur { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 6px 0 12px; font-size: 17px; }
+.dep-couleur .pt { width: 22px; height: 22px; border-radius: 50%; flex: none; border: 2px solid #0002; }
+.dep-couleur .pt.bleu { background: #2f80ff; box-shadow: 0 0 0 5px #2f80ff33; }
+.dep-couleur .pt.blanc { background: #fff; box-shadow: 0 0 0 5px #0001; }
+/* Battle royale : temps de jeu qui défile, en haut à droite */
+.chrono-jeu { font: 400 30px/1 var(--titre); letter-spacing: 2px; color: var(--jaune); background: #ffffff14; padding: 6px 14px 3px; border-radius: 14px; }
+.chrono-jeu.presque { color: #fff; background: var(--rouge); animation: respire 1s ease-in-out infinite; }
+#chronoJeu[hidden] { display: none; }
+
+/* Départ tous ensemble (07/12/2026) : 2 étapes, le bouton TOP s'anime quand tout le monde est prêt */
+.choix-depart { display: flex; gap: 8px; margin-bottom: 10px; flex-wrap: wrap; }
+.choix-depart .actif { box-shadow: 0 0 0 3px #2bb673 inset; }
+.etapes { display: grid; gap: 8px; text-align: left; }
+.etape { display: flex; gap: 12px; align-items: flex-start; padding: 10px 14px; border-radius: 14px; background: #fff; border: 2px solid #eadfca; }
+.etape .num { flex: none; width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; background: #eadfca; color: #5a4a2a; }
+.etape.faite { border-color: #5cc77a; background: #eefaf1; } .etape.faite .num { background: #5cc77a; color: #fff; }
+.etape.active { border-color: #f0a020; background: #fff6e2; } .etape.active .num { background: #f0a020; color: #fff; }
+.etape .prets { margin-top: 4px; font-size: .95em; }
+#btnTopDepart.pulse { animation: pulseTop 1.1s ease-in-out infinite; }
+@keyframes pulseTop { 0%, 100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(43,182,115,.6); } 50% { transform: scale(1.04); box-shadow: 0 0 0 14px rgba(43,182,115,0); } }

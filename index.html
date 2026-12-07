@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>MyStrow Race</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <div class="marque"><span class="drapeau">🏁</span><small>MYSTROW</small><b>RACE</b><span id="versionAppli" class="version-appli"></span></div>
+    <div class="espace"></div>
+    <!-- course en cours : bien visible en haut à droite, sur tous les onglets -->
+    <button id="btnArreter" class="danger" hidden>⏹️ Arrêter la course</button>
+    <span id="arrArretee" class="pastille" hidden></span>
+    <!-- battle royale : temps de jeu qui défile -->
+    <span id="chronoJeu" class="chrono-jeu" hidden></span>
+    <button id="btnSimuler" class="petit discret">Simulateur</button>
+  </header>
+
+  <nav id="onglets">
+    <button data-onglet="kit" data-couleur="rose" class="actif"><span class="ico">🧰</span>Mon kit</button>
+    <button data-onglet="inscription" data-couleur="violet"><span class="ico">✏️</span>Inscription</button>
+    <button data-onglet="depart" data-couleur="vert"><span class="ico">🚦</span>Départ</button>
+    <button data-onglet="arrivee" data-couleur="orange"><span class="ico">🏁</span>Arrivée & classement</button>
+  </nav>
+
+  <main>
+    <!-- MON KIT : les bornes paramétrées, ajouter une borne, changer la principale -->
+    <section id="kit" class="page actif" data-couleur="rose">
+      <div class="carte">
+        <div class="ligne kit-tete">
+          <h2 class="flex">Mon kit <span id="kitCompte" class="compte"></span></h2>
+          <button class="discret" data-kit="heure" id="kitHeure">🔄 Synchroniser les bornes</button>
+          <button class="vert" data-kit="ajouter">➕ Ajouter une borne</button>
+        </div>
+        <div id="kitListe"></div>
+      </div>
+    </section>
+
+    <!-- INSCRIPTION -->
+    <section id="inscription" class="page" data-couleur="violet">
+      <div class="colonnes">
+        <div class="carte couleur">
+          <h2>Nouveau joueur</h2>
+          <label>Prénom<input id="insNom" autocomplete="off" placeholder="Ex. : Jules"></label>
+          <div class="champ">Pas d’idée ? Touche un prénom<div id="insIdees" class="equipes idees"></div></div>
+          <!-- couleur choisie AVANT de poser le bracelet (03/12/2026) : en battle royale, le bracelet est prêt à jouer -->
+          <div class="champ">Équipe<div id="insEquipe" class="pastilles-eq"></div></div>
+          <button id="btnInscrire" class="grand">Inscrire : poser le bracelet</button>
+          <div id="insMessage" class="message"></div>
+        </div>
+        <div class="carte large">
+          <div class="ligne ins-tete">
+            <h2 class="flex">Joueurs inscrits <span id="insCompte" class="compte"></span></h2>
+            <div id="insEffacer"></div>
+          </div>
+          <div id="insListe" class="tableau"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- DÉPART -->
+    <section id="depart" class="page" data-couleur="vert">
+      <div class="colonnes">
+        <div class="carte couleur">
+          <h2>Quel jeu ?</h2>
+          <div id="depJeu" class="jeux"></div>
+          <p id="depBattle" class="aide" hidden>📣 Avant de jouer : <b>🔄 Synchroniser les bornes</b> (plus bas), pour que les
+            bornes passent en Battle royale (elles deviennent blanches). Chaque joueur choisit sa couleur à l'inscription :
+            son bracelet est alors prêt, tout le monde part directement au TOP.</p>
+          <label id="depLimiteBloc" class="dep-limite" hidden>⏳ Temps de jeu
+            <span><input id="depLimite" type="number" min="5" max="600" step="5" class="court"> min</span></label>
+          <!-- temps de jeu qui défile, en grand, une fois le TOP donné (03/12/2026) -->
+          <div id="depChrono" class="dep-chrono" hidden></div>
+          <label id="depSonFinBloc" class="dep-limite" hidden>🔔 Sonnerie à la fin du temps
+            <span><input id="depSonFin" type="checkbox"></span></label>
+          <h2>Départ</h2>
+          <!-- 07/12/2026 : départ « tous ensemble » par défaut (TOP), « chacun son tour » au choix sans équipes -->
+          <p id="depQui" class="dep-qui"></p>
+          <!-- vérification rapide avant de partir : couleur des bornes de parcours -->
+          <p id="depCouleur" class="dep-couleur"></p>
+          <p id="depVerrou" class="aide" hidden></p>
+          <div id="depIndividuel">
+          </div>
+          <div id="depGroupe" hidden>
+            <button id="btnTopDepart" class="grand vert">TOP DÉPART</button>
+            <div id="depTop" class="message"></div>
+            <p class="aide">Avant le top, chaque joueur pose son bracelet sur la borne principale : il est prêt ✅.
+              Au signal, appuie sur TOP DÉPART : tout le monde part en même temps. Un retardataire peut encore poser
+              son bracelet après le top.</p>
+          </div>
+          <div id="depMessage" class="message grandmsg"></div>
+          <!-- À lire aux joueurs avant de partir : ce que disent les bornes -->
+          <div class="memo-bornes">
+            <h3>📢 À dire aux joueurs</h3>
+            <div class="memo ok"><span class="led vert"></span><div><b>1 petit bip + vert</b>C’est bon, la borne est validée ✅</div></div>
+            <div class="memo ko"><span class="led rouge"></span><div><b>2 longs bips + rouge</b>Raté ! Retire le bracelet et <u>réessaie</u> sur la borne 🔁</div></div>
+          </div>
+        </div>
+        <div class="carte large">
+          <div class="ligne ins-tete">
+            <h2 class="flex">Joueurs <span id="depCompte" class="compte"></span></h2>
+            <div id="depRaz" class="raz"></div>
+          </div>
+          <div id="depListe"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ARRIVÉE -->
+    <section id="arrivee" class="page" data-couleur="orange">
+      <!-- Arrivée et classement réunis (02/12/2026) : poser un bracelet affiche le joueur à gauche ;
+           toucher une ligne du classement aussi (ses bornes pointées / manquantes). -->
+      <div class="colonnes">
+        <div class="carte arr-resultat">
+          <div id="arrResultat" class="resultat vide"></div>
+        </div>
+        <div class="carte">
+          <div class="ligne">
+            <h2 class="flex">Classement</h2>
+            <div class="choix" id="claVue">
+              <button data-vue="joueurs" class="actif">Joueurs</button>
+              <button data-vue="equipes">Équipes</button>
+            </div>
+            <button id="btnEcran" class="petit" title="Ouvre une fenêtre à mettre sur le vidéoprojecteur ou la télé">📺 Écran géant</button>
+            <button id="btnReveler" class="petit" hidden>🏆 Voir les résultats</button>
+            <button id="btnExport" class="petit discret">Exporter (CSV)</button>
+          </div>
+          <div id="claPodium"></div>
+          <div id="claTableau" class="tableau"></div>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- Panneau du simulateur -->
+  <aside id="sim" hidden>
+    <h3>Simulateur</h3>
+    <div id="simBadges"></div>
+    <div class="ligne">
+      <input id="simBorne" type="number" min="1" max="250" value="1" class="court">
+      <button id="simPointer" class="petit">Pointer sur la borne n°</button>
+    </div>
+    <button id="simAutreCarte" class="petit discret">🔌 Brancher une autre borne</button>
+    <div id="simMessage" class="message"></div>
+  </aside>
+
+  <!-- Assistant « Paramétrer mon kit » : principale, puis bornes 1, 2, 3… branchées une par une -->
+  <!-- Grande annonce qui se ferme toute seule (« C'est parti, Vert ! ») avec compte à rebours 5, 4, 3, 2, 1 -->
+  <div id="annonce" hidden data-couleur="vert"><div class="assistant-boite" id="annonceBoite"></div></div>
+
+  <!-- Question oui / non dans le style du jeu (remplace les fenêtres grises du navigateur) -->
+  <div id="question" hidden data-couleur="orange"><div class="assistant-boite" id="questionBoite"></div></div>
+
+  <div id="assistant" hidden data-couleur="rose">
+    <div class="assistant-boite">
+      <button class="fermer discret petit" data-as="fermer">✕</button>
+      <div id="asEtapes" class="as-etapes"></div>
+      <div id="asCorps"></div>
+    </div>
+  </div>
+  <div id="rebours" hidden><span></span></div>
+  <div id="toast"></div>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
