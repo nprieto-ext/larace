@@ -1038,7 +1038,8 @@ function jeton(k, petit = false) {
   return `<div class="${cls}">${k.role === 'principale' ? '★' : k.numero || '?'}</div>`;
 }
 // Version du firmware : depuis 4.5.0, 451 = « 4.5.1 » ; avant : 41 = « 4.1 », et encore avant 2, 3, 4
-const texteVersion = (v) => (v >= 100 ? `${Math.floor(v / 100)}.${Math.floor(v / 10) % 10}.${v % 10}`
+// 07/12/2026 : nouvelle numérotation, 10001 = « 1.0.1 » (majeur·10000 + mineur·100 + correctif)
+const texteVersion = (v) => (v >= 10000 ? `${Math.floor(v / 10000)}.${Math.floor(v / 100) % 100}.${v % 100}` : v >= 100 ? `${Math.floor(v / 100)}.${Math.floor(v / 10) % 10}.${v % 10}`
   : v >= 10 ? `${Math.floor(v / 10)}.${v % 10}` : `${v}`);
 function pile(k) {
   if (!k.pile_date || !k.pile_mv) return '';             // pas encore de nouvelles du terrain : on n'affiche rien
