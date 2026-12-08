@@ -106,6 +106,7 @@ button.discret, .bouton.discret { --c: #f1e7d1; color: var(--encre); --fonce: #d
 button.danger { --c: var(--rouge); }
 button.grand { width: 100%; padding: 20px 20px 16px; font-size: 36px; margin-top: 8px; border-radius: 22px; box-shadow: 0 8px 0 var(--fonce), 0 14px 24px rgba(60,40,0,.15); }
 button.vert { --c: var(--vert); }
+button.bleu { --c: #2f7bff; --fonce: #1d4fb0; }   /* Bluetooth (07/12/2026) */
 button.attente { animation: respire 1s ease-in-out infinite; }
 @keyframes respire { 50% { filter: brightness(1.15); transform: scale(1.02); } }
 

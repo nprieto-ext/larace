@@ -1,5 +1,5 @@
 // MyStrow Race : interface de la borne principale (tablette Android ou PC).
-import { Borne, transportDisponible, surBranchement } from './borne.js';
+import { Borne, transportDisponible, surBranchement, bluetoothDisponible } from './borne.js';
 import { TransportSimule } from './sim.js';
 import * as C from './course.js';
 
@@ -133,20 +133,20 @@ let simulateur = null;
 // Une seule connexion à la fois : la connexion automatique (borne branchée, ouverture de la page) et le bouton
 // « C'est branché » pouvaient se croiser, la seconde coupant la première (« Borne déconnectée », 02/12/2026).
 let connexionEnCours = null;
-function connecter(sim = false) {
+function connecter(sim = false, mode) {
   if (connexionEnCours) return connexionEnCours;
-  connexionEnCours = connecterVraiment(sim).finally(() => { connexionEnCours = null; });
+  connexionEnCours = connecterVraiment(sim, mode).finally(() => { connexionEnCours = null; });
   return connexionEnCours;
 }
-async function connecterVraiment(sim) {
+async function connecterVraiment(sim, mode) {
   try {
     if (borne.connectee) await borne.deconnecter();
     simulateur = sim ? new TransportSimule() : null;
-    await borne.connecter(simulateur || undefined);
+    await borne.connecter(simulateur || mode || undefined);   // mode 'bluetooth' : sans câble (fw 4.7)
     $('#sim').hidden = !sim;
     await apresConnexion();
   } catch (e) {
-    if (e.name === 'NotFoundError') return;   // fenêtre de choix du port fermée
+    if (e.name === 'NotFoundError' || /cancel|annul/i.test(e.message || '')) return;   // fenêtre de choix fermée
     if (e.name === 'SecurityError') return;   // connexion automatique sans clic : la fenêtre de choix n'a pas pu s'ouvrir
     // Port déjà ouvert ailleurs (autre onglet de l'appli, moniteur série…) : message clair plutôt que l'anglais du navigateur
     if (/open serial port|Failed to open|already open|NetworkError|InvalidStateError/i.test(`${e.name} ${e.message}`)) {
@@ -229,7 +229,7 @@ function surBadge(evt) {
 
 // ---------------------------------------------------------------- en-tête : courses
 // Version de l'appli (affichée à côté du nom, en haut)
-const VERSION_APPLI = '0.3';
+const VERSION_APPLI = '0.4';
 // Mise à jour du firmware : version publiée (web/firmware/version.json) ; majEnCours = {p: 0..1, texte} pendant l'écriture
 let majDispo = null, majEnCours = null;
 $('#versionAppli').textContent = 'v' + VERSION_APPLI;
@@ -315,9 +315,15 @@ function rendreGardePrincipale() {
     : autre
       ? `<div class="as-illus bouge">🔌</div><div class="as-titre">Ce n’est pas la borne principale</div>
        <p class="as-texte">C’est ${borne.info.numero ? `la borne ${borne.info.numero}` : 'une autre borne'} qui est branchée. Débranche-la et branche la borne principale ★.</p>`
+      : transportDisponible() === 'bluetooth'
+      ? `<div class="as-illus bouge">📶</div><div class="as-titre">Connecte la borne principale</div>
+       <p class="as-texte">Allume la borne principale ★ (avec sa pile), garde-la près de toi, puis choisis <b>MyStrow Race</b> dans la liste.</p>
+       <button class="grand" data-garde="bluetooth">📶 Connecter en Bluetooth</button>`
       : `<div class="as-illus bouge">🔌</div><div class="as-titre">Branche la borne principale</div>
-       <p class="as-texte">Branche la borne principale ★ sur ${transportDisponible() === 'natif' ? 'la tablette' : 'l’ordinateur'} avec le câble USB-C pour commencer.</p>
-       ${transportDisponible() === 'natif' ? '' : '<button class="grand" data-garde="connecter">🔌 {{GO}}</button>'}`;
+       <p class="as-texte">Branche la borne principale ★ sur ${transportDisponible() === 'natif' ? 'la tablette' : 'l’ordinateur'} avec le câble USB-C pour commencer.
+       ${bluetoothDisponible() ? '<br>Ou sans câble : allume-la et connecte-toi en <b>Bluetooth</b>.' : ''}</p>
+       ${transportDisponible() === 'natif' ? '' : '<button class="grand" data-garde="connecter">🔌 {{GO}}</button>'}
+       ${bluetoothDisponible() ? '<button class="grand bleu" data-garde="bluetooth">📶 Connecter en Bluetooth</button>' : ''}`;
   for (const id of PAGES_PRINCIPALE) {
     const page = document.getElementById(id); if (!page) continue;
     let g = page.querySelector(':scope > .garde');
@@ -327,6 +333,7 @@ function rendreGardePrincipale() {
         const a = e.target.closest('[data-garde]')?.dataset.garde;
         if (a === 'kit') ouvrirOnglet('kit');
         if (a === 'connecter') connecter();
+        if (a === 'bluetooth') connecter(false, 'bluetooth');
       };
     }
     page.classList.toggle('bloquee', !ok);

@@ -1,9 +1,11 @@
 // Liaison avec la borne principale (Firmware/PROTOCOLE.md) : une commande JSON par ligne, une réponse JSON
 // par ligne, plus des événements spontanés ({"evt":"badge",...}).
 //
-// Trois transports, même interface :
+// Transports, même interface :
 //  - tablette Android (Capacitor) : module natif LaRaceUsb (usb-serial-for-android) ;
 //  - PC, Chrome ou Edge : Web Serial (navigator.serial) ;
+//  - Bluetooth (07/12/2026, firmware 4.7) : iPhone / iPad et Android (module natif BluetoothLe), ou Chrome
+//    (Web Bluetooth). Sans câble : c'est la seule liaison possible sur iOS ;
 //  - simulateur (sim.js) : pour essayer l'appli sans borne.
 
 const VID_ESPRESSIF = 0x303a;
@@ -22,6 +24,72 @@ class TransportNatif {
     this.ecouteLigne?.remove(); this.ecouteFin?.remove();
   }
 }
+
+// ---- Bluetooth : service « Nordic UART » de la borne principale (Firmware/src/principale/bluetooth.cpp)
+const NUS = '6e400001-b5a3-f393-e0a9-e50e24dcca9e';
+const NUS_RX = '6e400002-b5a3-f393-e0a9-e50e24dcca9e';   // l'appli écrit
+const NUS_TX = '6e400003-b5a3-f393-e0a9-e50e24dcca9e';   // la borne notifie
+const enHex = (octets) => Array.from(octets, (o) => o.toString(16).padStart(2, '0')).join('');
+const deHex = (h) => { h = String(h).replace(/[^0-9a-f]/gi, ''); const o = new Uint8Array(h.length / 2);
+  for (let i = 0; i < o.length; i++) o[i] = parseInt(h.substr(2 * i, 2), 16); return o; };
+
+class TransportBluetooth {
+  constructor() { this.natif = !!window.Capacitor?.isNativePlatform?.(); }
+  async ouvrir(surLigne, surFin) {
+    const dec = new TextDecoder();
+    let reste = '';
+    const recu = (octets) => {
+      reste += dec.decode(octets, { stream: true });
+      let i;
+      while ((i = reste.indexOf(String.fromCharCode(10))) >= 0) { surLigne(reste.slice(0, i)); reste = reste.slice(i + 1); }
+    };
+    this.fini = () => { if (this.actif) { this.actif = false; surFin(); } };
+    if (this.natif) {
+      const B = this.ble = window.Capacitor.Plugins.BluetoothLe;
+      await B.initialize({ androidNeverForLocation: true });
+      // fenêtre du système : liste des bornes principales à portée (« MyStrow Race XXXX »)
+      const d = await B.requestDevice({ services: [NUS], optionalServices: [] });
+      this.id = d.deviceId;
+      this.ecouteFin = await B.addListener(`disconnected|${this.id}`, () => this.fini());
+      await B.connect({ deviceId: this.id, timeout: 10000 });
+      this.ecouteTx = await B.addListener(`notification|${this.id}|${NUS}|${NUS_TX}`, (e) => recu(deHex(e?.value || '')));
+      await B.startNotifications({ deviceId: this.id, service: NUS, characteristic: NUS_TX });
+      this.actif = true;
+      return `Bluetooth (${d.name || 'borne'})`;
+    }
+    if (!navigator.bluetooth) throw new Error('Bluetooth indisponible : utilise Chrome (PC ou Android), ou l’appli sur iPhone / iPad');
+    this.appareil = await navigator.bluetooth.requestDevice({ filters: [{ services: [NUS] }, { namePrefix: 'MyStrow Race' }], optionalServices: [NUS] });
+    this.appareil.addEventListener('gattserverdisconnected', () => this.fini());
+    const gatt = await this.appareil.gatt.connect();
+    const service = await gatt.getPrimaryService(NUS);
+    this.rx = await service.getCharacteristic(NUS_RX);
+    const tx = await service.getCharacteristic(NUS_TX);
+    tx.addEventListener('characteristicvaluechanged', (e) => {
+      const v = e.target.value; recu(new Uint8Array(v.buffer, v.byteOffset, v.byteLength));
+    });
+    await tx.startNotifications();
+    this.actif = true;
+    return `Bluetooth (${this.appareil.name || 'borne'})`;
+  }
+  // une commande peut dépasser un paquet Bluetooth : morceaux de 180 octets (la borne recolle jusqu au saut de ligne)
+  async ecrire(texte) {
+    const o = new TextEncoder().encode(texte);
+    for (let i = 0; i < o.length; i += 180) {
+      const m = o.slice(i, i + 180);
+      if (this.natif) await this.ble.write({ deviceId: this.id, service: NUS, characteristic: NUS_RX, value: enHex(m) });
+      else await this.rx.writeValueWithResponse(m);
+    }
+  }
+  async fermer() {
+    this.actif = false;
+    try {
+      if (this.natif) { this.ecouteTx?.remove(); this.ecouteFin?.remove(); await this.ble.disconnect({ deviceId: this.id }); }
+      else this.appareil?.gatt?.disconnect();
+    } catch (e) { /* déjà partie */ }
+  }
+}
+export const bluetoothDisponible = () => !!window.Capacitor?.Plugins?.BluetoothLe && !!window.Capacitor?.isNativePlatform?.() || !!navigator.bluetooth;
+const plateformeIos = () => window.Capacitor?.getPlatform?.() === 'ios';
 
 // Ferme un port Web Serial et attend qu'il le soit vraiment (2 s au plus). On ferme TOUJOURS une fois : un port dont
 // la lecture a été annulée a readable = null mais reste ouvert (« The port is already open » à la réouverture).
@@ -95,13 +163,16 @@ class TransportWebSerial {
 
 // Prévient quand une borne est branchée : tablette (module natif), ou PC pour un port déjà autorisé.
 export function surBranchement(f) {
-  if (window.Capacitor?.isNativePlatform?.()) window.Capacitor.Plugins.LaRaceUsb.addListener('branche', f);
+  if (plateformeIos()) return;                      // pas d'USB sur iOS : Bluetooth seulement
+  if (window.Capacitor?.isNativePlatform?.()) window.Capacitor.Plugins.LaRaceUsb?.addListener('branche', f);
   else if ('serial' in navigator) navigator.serial.addEventListener('connect', f);
 }
 
 export function transportDisponible() {
+  if (plateformeIos()) return 'bluetooth';         // iPhone / iPad : USB impossible (iOS), le Bluetooth seulement
   if (window.Capacitor?.isNativePlatform?.()) return 'natif';
   if ('serial' in navigator) return 'webserial';
+  if (navigator.bluetooth) return 'bluetooth';      // Chrome Android (site) : pas de Web Serial, mais le Bluetooth
   return null;
 }
 
@@ -122,7 +193,10 @@ export class Borne extends EventTarget {
       const t = transportDisponible();
       if (t === 'natif') transport = new TransportNatif();
       else if (t === 'webserial') transport = new TransportWebSerial();
-      else throw new Error('Pas de liaison USB possible sur cet appareil (utiliser Chrome ou Edge sur PC, ou la tablette).');
+      else if (t === 'bluetooth') transport = new TransportBluetooth();
+      else throw new Error('Pas de liaison possible sur cet appareil (utiliser Chrome ou Edge sur PC, ou l’appli sur tablette / téléphone).');
+    } else if (transport === 'bluetooth') {
+      transport = new TransportBluetooth();
     }
     const nom = await transport.ouvrir((l) => this.#recevoir(l), () => this.#fin());
     this.transport = transport;
