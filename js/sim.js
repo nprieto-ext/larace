@@ -15,9 +15,13 @@ export class TransportSimule {
 
   // « Débranche » la carte simulée et en « branche » une neuve (borne de parcours sans numéro).
   nouvelleCarte() {
+    if (this.carte.role === 'principale') this.principale = this.carte;   // gardée pour « Rebrancher la principale »
     const id = 'SIM' + Math.random().toString(16).slice(2, 11).toUpperCase().padEnd(9, '0');
     this.carte = { id, role: 'borne', numero: 0, cle: null };
   }
+
+  // Rebranche la principale simulée (celle du début), avec ce qu'elle a gardé (clé, liste du kit)
+  rebrancherPrincipale() { if (this.principale) this.carte = this.principale; }
 
   async ouvrir(surLigne, surFin) { this.surLigne = surLigne; this.surFin = surFin; return 'Borne simulée'; }
   async fermer() { this.surFin = null; }
@@ -65,7 +69,8 @@ export class TransportSimule {
         case 'info':
           Object.assign(rep, { role: this.carte.role, fw: 1, numero: this.carte.numero, course: this.course,
                                cle: !!this.carte.cle, allumee: true, pile_mv: this.carte.role === 'borne' ? 1290 : 0,
-                               heure: this.heure(), temp_c: 21.5, simule: true, id_carte: this.carte.id });
+                               heure: this.heure(), temp_c: 21.5, simule: true, id_carte: this.carte.id, liaison: 'usb' });
+          if (this.carte.cle) rep.cle_id = await empreinteCle(this.carte.cle);
           break;
         case 'heure': rep.heure = this.heure(); break;
         case 'regler_heure': this.decalage = req.heure - maintenant(); break;
@@ -76,6 +81,17 @@ export class TransportSimule {
           this.carte.role = req.role;
           break;
         case 'bip': case 'couleur': break;
+        // 09/12/2026 (fw 1.1.0) : la principale garde la liste du kit et donne la clé
+        case 'kit_lire':
+          if (this.carte.role !== 'principale') { err('commande inconnue'); break; }
+          rep.enregistre = this.carte.kit !== undefined; rep.bornes = this.carte.kit ?? ''; break;
+        case 'kit_ecrire':
+          if (this.carte.role !== 'principale') { err('commande inconnue'); break; }
+          this.carte.kit = req.bornes; break;
+        case 'cle_lire':
+          if (this.carte.role !== 'principale') { err('commande inconnue'); break; }
+          if (!this.carte.cle) { err('cle du kit absente'); break; }
+          rep.cle = this.carte.cle; break;
         case 'ecoute': this.ecoute = req.on ?? true; break;
         case 'lire': case 'inscrire': case 'depart': case 'effacer': case 'carte': {
           const uid = await this.attendreBadge(req.delai_ms ?? 3000);
@@ -106,4 +122,12 @@ export class TransportSimule {
     } finally { this.occupe = false; }
     this.repondre(rep);
   }
+}
+
+// Empreinte de la clé, comme le firmware 1.1.0 : 4 premiers octets du SHA-256 des 16 octets, en hexa majuscules
+export async function empreinteCle(cleHex) {
+  if (!globalThis.crypto?.subtle || !/^[0-9a-f]{32}$/i.test(cleHex || '')) return null;
+  const o = new Uint8Array(cleHex.match(/../g).map((x) => parseInt(x, 16)));
+  const h = new Uint8Array(await crypto.subtle.digest('SHA-256', o));
+  return [...h.slice(0, 4)].map((b) => b.toString(16).padStart(2, '0')).join('').toUpperCase();
 }

@@ -1,6 +1,6 @@
 // MyStrow Race : interface de la borne principale (tablette Android ou PC).
 import { Borne, transportDisponible, surBranchement, bluetoothDisponible } from './borne.js';
-import { TransportSimule } from './sim.js';
+import { TransportSimule, empreinteCle } from './sim.js';
 import * as C from './course.js';
 
 const $ = (s) => document.querySelector(s);
@@ -166,11 +166,72 @@ async function apresConnexion() {
   }
   info = await borne.commande('info');
   borne.info = info;
+  await synchroKit(info);
   noterBorne(info);
   // Une borne de parcours ne sert qu'à la configuration : on ouvre directement l'onglet Mon kit.
   if (info.role !== 'principale' && ongletActif !== 'kit') ouvrirOnglet('kit');
   majEtat();
   if (AS.ouvert) { assistantBranchee(); attendreMessager(); }
+}
+
+// ---------------------------------------------------------------- le kit est gardé dans la borne principale
+// 09/12/2026 (fw 1.1.0) : la principale est le « cerveau » du kit. Elle garde la liste de ses bornes de parcours
+// (kit_lire / kit_ecrire) et la clé du kit. En la branchant sur n'importe quel appareil, l'appli retrouve le kit.
+// D.kit.principaleSync : la principale avec qui la liste a été échangée ; D.kit.envoye : la liste telle qu'elle y est.
+const texteKit = () => bornesParcours().filter((k) => k.numero > 0).map((k) => `${k.id}:${k.numero}`).sort().join(',');
+function appliquerKit(principaleId, texte) {
+  const ancien = kit(), neuf = {};
+  neuf[principaleId] = { ...(ancien[principaleId] || { id: principaleId }), role: 'principale', numero: 0 };
+  for (const m of (texte || '').split(',')) {
+    const [id, n] = m.split(':'), numero = parseInt(n, 10);
+    if (!id || !(numero > 0) || id === principaleId) continue;
+    neuf[id] = { ...(ancien[id] || { id }), role: 'borne', numero };
+  }
+  D.kit.bornes = neuf;
+}
+async function synchroKit(info) {
+  if (info.role !== 'principale' || !info.id_carte) return;
+  let r;
+  try { r = await borne.commande('kit_lire'); } catch (e) { return; }   // firmware d'avant 1.1.0 : liste gardée ici seulement
+  // 1. la clé : celle de la principale fait foi. Par le câble, on la reprend ; par le Bluetooth, elle ne circule pas.
+  let memeKit = true;
+  D.kit.cleInconnue = false;
+  if (info.cle && info.liaison !== 'bluetooth') {
+    try {
+      const c = (await borne.commande('cle_lire')).cle;
+      memeKit = c.toUpperCase() === String(D.kit.cle || '').toUpperCase();
+      if (!memeKit) { D.kit.cle = c; toast('🔑 Clé du kit récupérée dans la borne principale'); }
+    } catch (e) { D.kit.cleInconnue = true; }
+  } else if (info.cle) {
+    const local = await empreinteCle(D.kit.cle);              // Bluetooth : on compare les empreintes
+    memeKit = !info.cle_id || !local || info.cle_id === local;
+    D.kit.cleInconnue = !memeKit;
+  }
+  // 2. la liste : celle de la principale, sauf si on a changé le kit ici depuis le dernier échange avec ELLE
+  const avant = texteKit();
+  const modifieIci = memeKit && D.kit.principaleSync === info.id_carte && avant !== (D.kit.envoye ?? '');
+  if (r.enregistre && !modifieIci) appliquerKit(info.id_carte, r.bornes);
+  else if (memeKit) {
+    appliquerKit(info.id_carte, avant);                       // cette principale (et elle seule) devient celle du kit
+    try { await borne.commande('kit_ecrire', { bornes: texteKit() }); } catch (e) { return; }
+  } else appliquerKit(info.id_carte, '');                    // autre kit, encore vide
+  D.kit.principaleSync = info.id_carte;
+  D.kit.envoye = texteKit();
+  borne.info.kitSync = true;
+  enregistrer();
+  const n = bornesParcours().length;
+  if (r.enregistre && D.kit.envoye !== avant) toast(`⭐ Kit retrouvé dans la borne principale : ${n} borne${n > 1 ? 's' : ''} de parcours`, 5000);
+}
+// Kit changé pendant que la principale est branchée (borne retirée…) : on lui envoie la nouvelle liste
+let minuterieKit = null;
+function envoyerKitSiBesoin() {
+  if (!borne.connectee || !borne.info?.kitSync || borne.info.id_carte !== D.kit.principaleSync) return;
+  if (texteKit() === (D.kit.envoye ?? '')) return;
+  clearTimeout(minuterieKit);
+  minuterieKit = setTimeout(async () => {
+    const t = texteKit();
+    try { await borne.commande('kit_ecrire', { bornes: t }); D.kit.envoye = t; enregistrer(); } catch (e) { /* au prochain branchement */ }
+  }, 300);
 }
 
 function majEtat() {
@@ -229,7 +290,7 @@ function surBadge(evt) {
 
 // ---------------------------------------------------------------- en-tête : courses
 // Version de l'appli (affichée à côté du nom, en haut)
-const VERSION_APPLI = '0.4';
+const VERSION_APPLI = '0.5';
 // Mise à jour du firmware : version publiée (web/firmware/version.json) ; majEnCours = {p: 0..1, texte} pendant l'écriture
 let majDispo = null, majEnCours = null;
 $('#versionAppli').textContent = 'v' + VERSION_APPLI;
@@ -308,11 +369,7 @@ const PAGES_PRINCIPALE = ['inscription', 'depart', 'arrivee'];
 function rendreGardePrincipale() {
   const ok = borne.connectee && borne.info?.role === 'principale';
   const autre = borne.connectee && borne.info && borne.info.role !== 'principale';
-  const h = !principale()
-    ? `<div class="as-illus">⭐</div><div class="as-titre">Il te faut une borne principale</div>
-       <p class="as-texte">Va dans Mon kit pour choisir ta borne principale.</p>
-       <button class="grand" data-garde="kit">🧰 Aller dans Mon kit</button>`
-    : autre
+  const h = autre
       ? `<div class="as-illus bouge">🔌</div><div class="as-titre">Ce n’est pas la borne principale</div>
        <p class="as-texte">C’est ${borne.info.numero ? `la borne ${borne.info.numero}` : 'une autre borne'} qui est branchée. Débranche-la et branche la borne principale ★.</p>`
       : transportDisponible() === 'bluetooth'
@@ -1084,13 +1141,24 @@ function rendreKit() {
           ? `Elle se croit borne ${borne.info.numero}, déjà prise : touche pour lui donner le n° ${prochainNumeroBorne()}`
           : 'Touche pour l’ajouter au kit'}</small></span>
       <span class="branche">branchée</span><span class="fleche">›</span></button>` : '';
-  el.innerHTML = `${majEnCours ? '<div class="message info maj-attente">⏳ <b>Mise à jour en cours</b> : patiente, ne débranche rien…</div>' : ''}<div class="kit-liste">
-      ${p ? ligne(p) : `<button class="kit-ligne vide" data-kit="principale">${jeton({ role: 'principale' }, true)}
-        <span class="kit-nom">Choisir la borne principale</span><span class="fleche">›</span></button>`}
+  // pas encore de principale : un seul grand message, la brancher (c'est elle qui connaît le kit)
+  const t = transportDisponible(), usb = t !== 'natif' && t !== 'bluetooth', bt = bluetoothDisponible();
+  const accueil = p ? '' : `<div class="kit-accueil">
+      <div class="as-illus bouge">⭐</div><div class="as-titre">Branche ta borne principale</div>
+      <p class="as-texte">C’est le cerveau de ton kit : elle se souvient de toutes tes bornes.<br>
+        ${t === 'bluetooth' ? 'Allume-la (avec sa pile) et garde-la près de toi.' : `Branche-la sur ${t === 'natif' ? 'la tablette' : 'l’ordinateur'} avec le câble USB-C${bt ? ', ou allume-la et connecte-toi en Bluetooth' : ''}.`}</p>
+      <div class="as-actions">${usb && !borne.connectee ? '<button class="grand" data-kit="connecter">🔌 C’est branché !</button>' : ''}
+        ${bt && !borne.connectee ? '<button class="grand bleu" data-kit="bluetooth">📶 Connecter en Bluetooth</button>' : ''}</div>
+      <button class="petit discret kit-premiere" data-kit="principale">Pas encore de borne principale ? Transforme une carte en borne principale</button>
+    </div>`;
+  el.innerHTML = `${majEnCours ? '<div class="message info maj-attente">⏳ <b>Mise à jour en cours</b> : patiente, ne débranche rien…</div>' : ''}${accueil}
+    ${D.kit.cleInconnue ? '<div class="message info">🔑 Pour ajouter des bornes depuis cet appareil, branche une fois la borne principale avec le câble USB.</div>' : ''}<div class="kit-liste">
+      ${p ? ligne(p) : ''}
       ${bornes.map(ligne).join('')}
       ${neuve}
-      ${bornes.length || neuve ? '' : '<div class="kit-rien">Pas encore de borne de parcours : appuie sur « Ajouter une borne ».</div>'}
+      ${bornes.length || neuve || !p ? '' : '<div class="kit-rien">Pas encore de borne de parcours : appuie sur « Ajouter une borne ».</div>'}
     </div>`;
+  envoyerKitSiBesoin();
 }
 
 $('#kit').onclick = (e) => {
@@ -1100,6 +1168,8 @@ $('#kit').onclick = (e) => {
   if (a === 'ajouter') ouvrirAjout(principale() ? 'ajout' : 'principale');   // kit vide : on commence par la principale
   if (a === 'menu') ouvrirMenu(b.dataset.id);
   if (a === 'principale') ouvrirAjout('principale');
+  if (a === 'connecter') connecter(!!simulateur);
+  if (a === 'bluetooth') connecter(false, 'bluetooth');
   if (a === 'heure') ouvrirHeure();
   if (a === 'maj') lancerMaj();
 };
@@ -1196,6 +1266,10 @@ async function assistantBranchee() {
   if (AS.mode === 'ajout' && !connue) {
     if (info.role === 'principale' && !principale()) AS.mode = 'principale';
     else if (info.role !== 'principale' && info.numero && !bornesParcours().some((k) => k.numero === info.numero)) AS.numero = info.numero;
+  }
+  if (D.kit.cleInconnue) {
+    AS.msg = 'Cet appareil ne connaît pas encore la clé de ton kit : branche d’abord une fois la borne principale avec le câble USB.';
+    rendreAssistant(); return;
   }
   const e = AS.mode === 'principale' ? 0 : AS.numero;
   AS.msg = ''; AS.attente = 'travail'; rendreAssistant();
@@ -1383,18 +1457,20 @@ $('#simPointer').onclick = () => {
   rendreSimulateur();
 };
 borne.addEventListener('etat', rendreSimulateur);
-$('#simAutreCarte').onclick = async () => {
+async function brancherSimule(changer, texte) {
   if (!simulateur) return;
   const sim = simulateur;
   if (borne.connectee) await borne.deconnecter();
   await new Promise((ok) => setTimeout(ok, 400));
-  sim.nouvelleCarte();
+  changer(sim);
   simulateur = sim;
   await borne.connecter(sim);
   $('#sim').hidden = false;
   await apresConnexion();
-  toast('Nouvelle borne branchée (simulée)');
-};
+  toast(texte);
+}
+$('#simAutreCarte').onclick = () => brancherSimule((s) => s.nouvelleCarte(), 'Nouvelle borne branchée (simulée)');
+$('#simPrincipale').onclick = () => brancherSimule((s) => s.rebrancherPrincipale(), 'Borne principale rebranchée (simulée)');
 
 // ---------------------------------------------------------------- démarrage
 toutRendre();
