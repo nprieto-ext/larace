@@ -57,6 +57,19 @@ class TransportSur extends Transport {
   }
 }
 
+// Redémarrage NORMAL de l'ESP32-C3 par son USB intégré (09/12/2026). Le « hard_reset » d'esptool-js laisse DTR
+// levé : la carte redémarre alors en MODE PROGRAMMATION et ne répond plus à l'appli (il fallait la débrancher et la
+// rebrancher, parfois deux fois). Ici : DTR baissé, RTS levé (reset) puis baissé : elle démarre sur le firmware.
+export async function redemarrerCarte(port) {
+  const pause = (ms) => new Promise((ok) => setTimeout(ok, ms));
+  try {
+    await port.setSignals({ dataTerminalReady: false, requestToSend: false }); await pause(50);
+    await port.setSignals({ dataTerminalReady: false, requestToSend: true }); await pause(200);
+    await port.setSignals({ dataTerminalReady: false, requestToSend: false }); await pause(200);
+    journal('redémarrage normal envoyé');
+  } catch (e) { journal('redémarrage', e); }
+}
+
 export async function versionDisponible() {
   try {
     const r = await fetch('firmware/version.json', { cache: 'no-store' });
@@ -79,6 +92,7 @@ export async function flasher(port, progres = () => {}) {
   const transport = new TransportSur(port, false);
   const loader = new ESPLoader({ transport, baudrate: 115200, romBaudrate: 115200,
     terminal: { clean() {}, writeLine: (l) => journal('esptool:', l), write: (l) => journal('esptool:', l) } });
+  let ecritATout = false;                          // les octets sont tous partis (100 %)
   try {
     progres(0, 'Connexion à la carte…');
     loader.debugLogging = true;                     // détail des tentatives de connexion dans le journal (pas pendant l'écriture : trop bavard)
@@ -86,15 +100,22 @@ export async function flasher(port, progres = () => {}) {
     finally { loader.debugLogging = false; }
     progres(0, 'Mise à jour…');
     await loader.writeFlash({ fileArray: [{ data: donnees, address: info.adresse }], flashSize: 'keep', flashMode: 'keep',
-      flashFreq: 'keep', eraseAll: false, compress: true, reportProgress: (i, fait, total) => progres(fait / total, 'Mise à jour…') });
+      flashFreq: 'keep', eraseAll: false, compress: true, reportProgress: (i, fait, total) => { if (fait >= total) ecritATout = true; progres(fait / total, 'Mise à jour…'); } });
     progres(1, 'Redémarrage…');
-    await loader.after('hard_reset');
+    await redemarrerCarte(port);
     journal('mise à jour terminée');
   } catch (e) {
     journal('ERREUR', e, e.stack || '', etatPort(port));
-    throw e;
+    // 09/12/2026 : erreur APRÈS 100 % (vérification finale, la carte redémarre trop tôt) : l'écriture est faite.
+    // On tente le redémarrage, et l'appli vérifie la version en se reconnectant.
+    if (!ecritATout) throw e;
+    journal('écriture complète malgré l’erreur : on vérifiera la version à la reconnexion');
+    await redemarrerCarte(port);
   } finally {
     try { await transport.disconnect(); } catch (e) { /* déjà fermé */ }
+    // le port doit être vraiment refermé, sinon l'appli ne peut plus s'y reconnecter (« déjà utilisée ailleurs »)
+    try { if (port?.readable?.locked) await port.readable.cancel().catch(() => {}); } catch (e) { /* */ }
+    try { if (port?.readable || port?.writable) await port.close(); } catch (e) { journal('fermeture du port', e); }
   }
   return info.version;
 }

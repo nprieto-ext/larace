@@ -49,7 +49,9 @@ export class TransportSimule {
       return true;
     }
     if (!b || b.type !== 'bracelet' || !b.depart) return false;
-    b.pointages.push({ borne: numero, s: Math.max(0, this.heure() - b.depart), sig: true });
+    const s = Math.max(0, this.heure() - b.depart), der = b.pointages[b.pointages.length - 1];
+    if (der && der.borne === numero && s < der.s + 10) return true;   // fw 1.3.0 : même borne écrite seulement après 10 s
+    b.pointages.push({ borne: numero, s, sig: true });
     return true;
   }
 
@@ -101,6 +103,7 @@ export class TransportSimule {
             Object.assign(b, { type: 'bracelet', valide: true, course: req.course ?? this.course, joueur: req.joueur ?? 0,
                                depart: req.depart ?? 0, capacite: 61, pointages: [] });
           } else if (req.cmd === 'depart') {
+            if (req.uid && req.uid !== uid) { err('autre bracelet'); break; }
             if (b.type !== 'bracelet') { err('bracelet non inscrit'); break; }
             b.depart = req.heure ?? this.heure(); b.pointages = [];
           } else if (req.cmd === 'effacer') {

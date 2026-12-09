@@ -22,17 +22,19 @@
     <button data-onglet="kit" data-couleur="rose" class="actif"><span class="ico">🧰</span>Mon kit</button>
     <button data-onglet="inscription" data-couleur="violet"><span class="ico">✏️</span>Inscription</button>
     <button data-onglet="depart" data-couleur="vert"><span class="ico">🚦</span>Départ</button>
-    <button data-onglet="arrivee" data-couleur="orange"><span class="ico">🏁</span>Arrivée & classement</button>
+    <button data-onglet="arrivee" data-couleur="orange"><span class="ico">🏁</span>Arrivée</button>
   </nav>
 
   <main>
-    <!-- MON KIT : les bornes paramétrées, ajouter une borne, changer la principale -->
+    <!-- MON KIT (09/12/2026) : en haut ce qui est branché (principale, borne du kit, carte neuve),
+         en dessous la liste du kit. Ajouter une borne = brancher une carte neuve. -->
     <section id="kit" class="page actif" data-couleur="rose">
-      <div class="carte">
+      <div id="kitBranchee"></div>
+      <div class="carte" id="kitCarte">
         <div class="ligne kit-tete">
           <h2 class="flex">Mon kit <span id="kitCompte" class="compte"></span></h2>
-          <button class="discret" data-kit="heure" id="kitHeure">🔄 Synchroniser les bornes</button>
-          <button class="vert" data-kit="ajouter">➕ Ajouter une borne</button>
+          <!-- PC : une carte jamais branchée sur ce PC doit être choisie une fois dans la liste de Chrome -->
+          <button class="vert" data-kit="connecter" id="kitAjouter">➕ Ajouter une borne</button>
         </div>
         <div id="kitListe"></div>
       </div>
@@ -65,12 +67,16 @@
       <div class="colonnes">
         <div class="carte couleur">
           <h2>Quel jeu ?</h2>
-          <div id="depJeu" class="jeux"></div>
+          <div class="jeux-bloc"><button class="petit jeux-fleche g" data-defile="-1" aria-label="Jeux précédents">‹</button>
+            <div id="depJeu" class="jeux"></div>
+            <button class="petit jeux-fleche d" data-defile="1" aria-label="Jeux suivants">›</button></div>
+          <!-- Parcours imposé (09/12/2026) : l'ordre des bornes, tiré au hasard -->
+          <div id="depOrdre" class="dep-ordre" hidden></div>
           <p id="depBattle" class="aide" hidden>📣 Avant de jouer : <b>🔄 Synchroniser les bornes</b> (plus bas), pour que les
             bornes passent en Battle royale (elles deviennent blanches). Chaque joueur choisit sa couleur à l'inscription :
             son bracelet est alors prêt, tout le monde part directement au TOP.</p>
           <label id="depLimiteBloc" class="dep-limite" hidden>⏳ Temps de jeu
-            <span><input id="depLimite" type="number" min="5" max="600" step="5" class="court"> min</span></label>
+            <span><input id="depLimite" type="number" min="1" max="600" step="1" class="court"> min</span></label>
           <!-- temps de jeu qui défile, en grand, une fois le TOP donné (03/12/2026) -->
           <div id="depChrono" class="dep-chrono" hidden></div>
           <label id="depSonFinBloc" class="dep-limite" hidden>🔔 Sonnerie à la fin du temps
@@ -101,6 +107,7 @@
         <div class="carte large">
           <div class="ligne ins-tete">
             <h2 class="flex">Joueurs <span id="depCompte" class="compte"></span></h2>
+            <button id="btnEcranDepart" class="petit" title="Ouvre une fenêtre à mettre sur le vidéoprojecteur ou la télé">📺 Écran géant</button>
             <div id="depRaz" class="raz"></div>
           </div>
           <div id="depListe"></div>

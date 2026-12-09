@@ -11,7 +11,10 @@
 export const MODES = {
   chrono: 'Chrono : toutes les bornes, ordre libre',
   impose: 'Parcours imposé : bornes dans l\'ordre',
+  manches: 'Parcours imposé en 2 manches : bornes dans l\'ordre, mi-temps (bornes recachées ailleurs), puis nouvel ordre',
+  orient2: 'Orientation en 2 manches : points 10 / 5 / 2 / 1 dans chaque manche, mi-temps (bornes recachées ailleurs), total des 2 manches',
   score: 'Orientation : le 1er à trouver une borne gagne 10 points, le 2e 5, le 3e 2, les suivants 1',
+  marathon: 'Marathon : le plus de bornes avant la fin du temps ; la même borne 2 fois de suite fait perdre 1 point',
   battle: 'Battle royale : capture les bornes aux couleurs de ton équipe',
 };
 
@@ -106,7 +109,7 @@ export function ajouterJoueur(course, nom, equipe = '') {
 export function effacerJoueurs(course) {
   course.dernierNumero = prochainNumero(course) - 1;
   course.joueurs = []; course.arrivees = {}; course.prets = {}; course.departGroupe = null;
-  delete course.modeDepart;
+  delete course.modeDepart; delete course.miTemps; delete course.departManche2; delete course.prets2;
 }
 
 // Tout remettre à zéro (Départ) : plus personne n'est parti, plus d'arrivées ni de top. Les joueurs restent.
@@ -121,6 +124,7 @@ export function remettreAZero(course, maintenant) {
   delete course.modeDepart;                         // on peut de nouveau choisir individuel ou groupé
   delete course.fin;
   delete course.releve;                              // battle : couleurs des bornes relevées à la fin
+  delete course.miTemps; delete course.departManche2; delete course.prets2; // 2 manches : retour à la manche 1
   course.remiseAZero = maintenant;
 }
 
@@ -135,6 +139,69 @@ export function joueur(course, numero) {
 
 // Pointages valides et dédoublonnés : signature correcte, une même borne badgée deux fois de suite
 // ne compte qu'une fois (la borne ne réécrit pas, mais on se protège quand même).
+// Jeux à points (classés au score, pas au temps)
+export const aPoints = (course) => course.mode === 'score' || course.mode === 'marathon' || course.mode === 'orient2';
+// Jeux en 2 manches avec mi-temps (09/12/2026) : parcours imposé et orientation
+export const deuxManches = (course) => course?.mode === 'manches' || course?.mode === 'orient2';
+// Parcours imposé (09/12/2026, de retour) : l'ordre est course.ordre (tiré au hasard dans l'appli). S'il ne correspond
+// plus aux bornes de la course (borne ajoutée / retirée), on prend les bornes dans l'ordre des numéros.
+export function ordreImpose(course) {
+  const o = course.ordre || [];
+  const ok = o.length === course.bornes.length && course.bornes.every((b) => o.includes(b));
+  return ok ? [...o] : [...course.bornes];
+}
+
+// Parcours en 2 manches (09/12/2026) : mêmes bornes, recachées ailleurs à la mi-temps, dans un nouvel ordre
+// (course.ordre2). Manche 1 = course.ordre ; le joueur pose son bracelet à l'arrivée = mi-temps
+// (course.miTemps {numero: {heure, depart, pointages}}). La 2e manche repart COMME LA 1re (09/12/2026, demande
+// de l'utilisateur) : chacun repose son bracelet au Départ (nouveau départ écrit, bracelet vidé ;
+// course.prets2 {numero: départ écrit}), puis TOP 2e manche = course.departManche2. Un retardataire après le TOP 2
+// reçoit le départ du TOP. Temps = manche 1 (départ -> mi-temps) + manche 2 (TOP 2 -> arrivée) : la pause ne compte pas.
+export function ordreManche2(course) {
+  const o = course.ordre2 || [];
+  const ok = o.length === course.bornes.length && course.bornes.every((b) => o.includes(b));
+  return ok ? [...o] : [...course.bornes];
+}
+// Plus longue suite de l'ordre trouvée dans les pointages (dans l'ordre ; bornes en trop tolérées)
+function suiteOrdre(pointages, ordre) {
+  let k = 0;
+  for (const p of pointages) if (k < ordre.length && p.borne === ordre[k]) k++;
+  return k;
+}
+// Les manches se séparent par le CONTENU du bracelet lu à la mi-temps (pas par l'heure : l'horloge d'une borne
+// peut avoir quelques secondes d'écart avec la principale). Manche 1 = pointages lus à la mi-temps,
+// manche 2 = ceux ajoutés ensuite. Bornes après l'arrêt de la course ignorées.
+// Un bracelet rendu avant l'arrêt garde tous ses pointages (l'horloge d'une borne peut avancer d'une seconde ou deux).
+function avantFin(course, a) { return (p) => !course.fin || !a.depart || (a.heure && a.heure <= course.fin) || a.depart + p.s <= course.fin; }
+// Manche 1 d'un joueur revenu à la mi-temps : {temps, ordre, ordreOk}
+export function resultatManche1(course, mi, numero) {
+  const depart = departEffectif(course, mi, numero);
+  const ordre = ordreImpose(course);
+  const ordreOk = suiteOrdre(pointagesValides((mi.pointages || []).filter(avantFin(course, mi))), ordre);
+  const m = { temps: depart ? mi.heure - depart : null, ordre, ordreOk };
+  if (course.mode === 'orient2') Object.assign(m, pointsManche(course, 1, numero));
+  return m;
+}
+// Orientation en 2 manches : points d'un joueur dans une manche -> {parBorne: {borne: {rang, points}}, points}
+export function pointsManche(course, manche, numero) {
+  const parBorne = {}; let points = 0;
+  for (const [b, l] of decouvertesManche(course, manche)) {
+    const i = l.findIndex((x) => x.numero === numero);
+    if (i < 0) continue;
+    parBorne[b] = { rang: i + 1, points: pointsOrientation(i) };
+    points += pointsOrientation(i);
+  }
+  return { parBorne, points };
+}
+// Heure de départ de la manche 2 d'un joueur (bracelet arrivé avec le départ `depart`) : le TOP 2 s'il était prêt
+// avant, sinon le départ écrit sur son bracelet. null s'il n'est pas reparti pour la manche 2.
+export function departManche2(course, numero, depart) {
+  const mi = course.miTemps?.[numero];
+  if (!mi || !course.departManche2 || !depart || depart === mi.depart) return null;
+  const pret = course.prets2?.[numero];
+  return pret === depart && pret <= course.departManche2 ? course.departManche2 : depart;
+}
+
 export function pointagesValides(pointages) {
   const res = [];
   for (const p of pointages || []) {
@@ -151,12 +218,27 @@ export const POINTS_ORIENTATION = [10, 5, 2, 1];
 export function pointsOrientation(rang) { return POINTS_ORIENTATION[rang] ?? 1; }
 // borne -> [{numero, t}] trié par heure de découverte (une seule fois par joueur et par borne)
 export function decouvertes(course) {
-  const parBorne = new Map();
+  return decouvertesDe(Object.entries(course.arrivees).map(([n, a]) => [n, a, -Infinity]));
+}
+// Orientation en 2 manches : découvertes de la manche 1 (bracelets lus à la mi-temps) ou de la manche 2
+// (bracelets arrivés, repartis au Départ ; bornes avant le TOP 2 ignorées)
+export function decouvertesManche(course, m) {
+  if (m === 1) return decouvertesDe(Object.entries(course.miTemps || {}).map(([n, mi]) => [n, { ...mi, pointages: (mi.pointages || []).filter(avantFin(course, mi)) }, -Infinity]));
+  const l = [];
   for (const [n, a] of Object.entries(course.arrivees)) {
+    const d2 = departManche2(course, Number(n), a.depart);
+    if (d2) l.push([n, { ...a, pointages: (a.pointages || []).filter(avantFin(course, a)) }, d2]);
+  }
+  return decouvertesDe(l);
+}
+// [[numero, {depart, pointages}, heure mini]] -> borne -> [{numero, t}]
+function decouvertesDe(liste) {
+  const parBorne = new Map();
+  for (const [n, a, mini] of liste) {
     if (!a.depart) continue;
     const vues = new Set();
     for (const p of pointagesValides(a.pointages)) {
-      if (vues.has(p.borne)) continue;
+      if (vues.has(p.borne) || a.depart + p.s < mini) continue;
       vues.add(p.borne);
       if (!parBorne.has(p.borne)) parBorne.set(p.borne, []);
       parBorne.get(p.borne).push({ numero: Number(n), t: a.depart + p.s });
@@ -177,7 +259,7 @@ export function departEffectif(course, arrivee, numero) {
 export function resultat(course, arrivee, numero) {
   const brut = arrivee.pointages || [];
   // bornes pointées après l'arrêt de la course : ne comptent pas
-  const valides = pointagesValides(brut).filter((p) => !course.fin || !arrivee.depart || arrivee.depart + p.s <= course.fin);
+  const valides = pointagesValides(brut).filter(avantFin(course, arrivee));
   const apresFin = !!course.fin && arrivee.heure > course.fin;
   const falsifies = brut.filter((p) => !p.sig).length;
   const depart = departEffectif(course, arrivee, numero);
@@ -186,7 +268,7 @@ export function resultat(course, arrivee, numero) {
   const attendues = course.bornes;
   const manquantes = attendues.filter((b) => !vues.has(b));
   const r = { temps, bornesOk: attendues.filter((b) => vues.has(b)), manquantes, erreurs: [], falsifies, points: 0, penalite: 0, total: 0, apresFin };
-  if (apresFin && course.mode !== 'score') r.erreurs.push('rentré après l’arrêt de la course');
+  if (apresFin && !aPoints(course)) r.erreurs.push('rentré après l’arrêt de la course');
   // Pointage avant le top (joueur « prêt » parti trop tôt) : signalé, l'animateur décide
   if (depart && depart > arrivee.depart) {
     const tot = valides.filter((p) => arrivee.depart + p.s < depart).map((p) => p.borne);
@@ -195,10 +277,59 @@ export function resultat(course, arrivee, numero) {
 
   if (course.mode === 'impose') {
     // Plus longue suite des bornes attendues, dans l'ordre, trouvée parmi les pointages.
+    const ordre = ordreImpose(course);
     let k = 0;
-    for (const p of valides) if (k < attendues.length && p.borne === attendues[k]) k++;
-    if (k < attendues.length) r.erreurs.push(`ordre : arrêté à la borne ${attendues[k]} (${k}/${attendues.length})`);
-    r.ordreOk = k;
+    for (const p of valides) if (k < ordre.length && p.borne === ordre[k]) k++;
+    if (k < ordre.length) r.erreurs.push(`ordre : arrêté à la borne ${ordre[k]} (${k}/${ordre.length})`);
+    r.ordreOk = k; r.ordre = ordre;
+  }
+  if (deuxManches(course)) {
+    const mi = course.miTemps?.[numero];
+    const o1 = ordreImpose(course), o2 = ordreManche2(course);
+    const m1 = mi ? resultatManche1(course, mi, numero) : { temps: null, ordreOk: suiteOrdre(valides, o1) };
+    const d2 = departManche2(course, numero, arrivee.depart);
+    // bracelet vidé au départ de la manche 2 : tous ses pointages sont de la manche 2
+    const p2 = d2 ? pointagesValides((arrivee.pointages || []).filter(avantFin(course, arrivee))) : [];
+    const k2 = suiteOrdre(p2, o2);
+    const tot = p2.filter((p) => arrivee.depart + p.s < d2).map((p) => p.borne);
+    if (tot.length) r.erreurs.push(`manche 2 : parti avant le top (borne${tot.length > 1 ? 's' : ''} ${tot.join(', ')})`);
+    if (mi && !d2) r.erreurs.push('pas reparti au Départ pour la manche 2');
+    r.temps1 = m1.temps; r.temps2 = d2 ? arrivee.heure - d2 : null;
+    r.temps = r.temps1 != null && r.temps2 != null ? r.temps1 + r.temps2 : null;
+    if (!mi) r.erreurs.push('pas revenu à la mi-temps');
+    if (course.mode === 'orient2') {
+      const p1 = mi ? pointsManche(course, 1, numero) : { parBorne: {}, points: 0 }, p2 = pointsManche(course, 2, numero);
+      r.parBorne1 = p1.parBorne; r.parBorne2 = p2.parBorne; r.points1 = p1.points; r.points2 = p2.points;
+      r.points = p1.points + p2.points; r.total = r.points;
+      r.bornesOk = course.bornes.filter((b) => p1.parBorne[b] || p2.parBorne[b]);
+      r.manquantes = course.bornes.filter((b) => !r.bornesOk.includes(b));
+      r.erreurs = r.erreurs.filter((e) => !/^ordre/.test(e));
+      return r;
+    }
+    if (m1.ordreOk < o1.length) r.erreurs.push(`manche 1 : arrêté à la borne ${o1[m1.ordreOk]} (${m1.ordreOk}/${o1.length})`);
+    if (mi && k2 < o2.length) r.erreurs.push(`manche 2 : arrêté à la borne ${o2[k2]} (${k2}/${o2.length})`);
+    r.ordre = [...o1, ...o2];
+    r.okOrdre = [...o1.map((_, i) => i < m1.ordreOk), ...o2.map((_, i) => i < k2)];
+    r.ordreOk = r.okOrdre.filter(Boolean).length;
+    // « manquantes » : bornes pas trouvées dans l'une ou l'autre manche (pour le classement et le CSV)
+    r.manquantes = [...new Set(r.ordre.filter((_, i) => !r.okOrdre[i]))];
+    r.bornesOk = course.bornes.filter((b) => !r.manquantes.includes(b));
+  }
+  if (course.mode === 'marathon') {
+    // Marathon (09/12/2026) : +1 par borne pointée pendant le temps de jeu, −1 quand c'est la même borne que juste
+    // avant (la borne ne l'écrit que si le 2e badge vient au moins 10 s après le 1er : fw 1.3.0).
+    const limite = Math.min(depart ? depart + (course.limiteMin || 5) * 60 : Infinity, course.fin || Infinity);
+    let prec = null;
+    r.bornesVues = 0; r.doubles = 0;
+    for (const p of brut) {
+      if (!p.sig || !arrivee.depart) continue;
+      const t = arrivee.depart + p.s;
+      if (depart && t < depart) continue;            // avant le top
+      if (t > limite) break;                         // après la fin du temps
+      if (prec === p.borne) r.doubles++; else r.bornesVues++;
+      prec = p.borne;
+    }
+    r.points = r.bornesVues; r.penalite = r.doubles; r.total = r.bornesVues - r.doubles;
   }
   if (course.mode === 'score') {
     // points de chaque borne selon que le joueur l'a trouvée 1er, 2e, 3e… (r.parBorne : {borne: {rang, points}})
@@ -210,11 +341,7 @@ export function resultat(course, arrivee, numero) {
       r.parBorne[b] = { rang: i + 1, points: pointsOrientation(i) };
       r.points += pointsOrientation(i);
     }
-    // Pénalité : 1 point par minute commencée au-delà du temps limite.
-    if (temps !== null && course.limiteMin) {
-      const retard = temps - course.limiteMin * 60;
-      if (retard > 0) r.penalite = Math.ceil(retard / 60);
-    }
+    // 09/12/2026 : plus de temps de jeu en orientation, donc plus de pénalité de retard
     r.total = r.points - r.penalite;
   }
   return r;
@@ -227,13 +354,13 @@ export function classement(course) {
     const j = joueur(course, Number(numero));
     if (!j) continue;
     const r = resultat(course, arrivee, Number(numero));
-    const complet = course.mode === 'score' ? true
+    const complet = aPoints(course) ? true
       : r.apresFin ? false
-      : course.mode === 'impose' ? r.ordreOk === course.bornes.length
+      : course.mode === 'impose' || course.mode === 'manches' ? r.ordreOk === r.ordre.length
       : r.manquantes.length === 0;
     lignes.push({ joueur: j, arrivee, r, complet });
   }
-  const cle = course.mode === 'score'
+  const cle = aPoints(course)
     ? (a, b) => (b.r.total - a.r.total) || ((a.r.temps ?? 1e9) - (b.r.temps ?? 1e9))
     : (a, b) => (b.complet - a.complet) || (b.r.bornesOk.length - a.r.bornesOk.length) || ((a.r.temps ?? 1e9) - (b.r.temps ?? 1e9));
   lignes.sort(cle);
@@ -255,7 +382,7 @@ export function classementEquipes(course) {
     eq.set(nom, e);
   }
   const liste = [...eq.values()];
-  liste.sort(course.mode === 'score' ? (a, b) => b.score - a.score : (a, b) => (b.complets - a.complets) || (a.temps - b.temps));
+  liste.sort(aPoints(course) ? (a, b) => b.score - a.score : (a, b) => (b.complets - a.complets) || (a.temps - b.temps));
   return liste;
 }
 

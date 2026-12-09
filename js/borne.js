@@ -142,6 +142,14 @@ class TransportWebSerial {
     return 'USB (PC)';
   }
   async ecrire(texte) { await this.ecrivain.write(new TextEncoder().encode(texte)); }
+  // Carte qui ne répond pas (restée en mode programmation après une mise à jour) : redémarrage normal par l'USB
+  async redemarrer() {
+    const pause = (ms) => new Promise((ok) => setTimeout(ok, ms));
+    try {
+      await this.port.setSignals({ dataTerminalReady: false, requestToSend: true }); await pause(200);
+      await this.port.setSignals({ dataTerminalReady: false, requestToSend: false });
+    } catch (e) { /* port déjà parti */ }
+  }
   // Rend le port OUVERT et sans verrou (mise à jour du firmware) : le fermer puis le rouvrir ne marche pas,
   // Chrome le croit encore ouvert (« The port is already open », journal du 02/12/2026).
   liberer() {
@@ -215,6 +223,7 @@ export class Borne extends EventTarget {
     return port;
   }
 
+  async redemarrer() { await this.transport?.redemarrer?.(); }
   async deconnecter() {
     const t = this.transport;
     this.transport = null;

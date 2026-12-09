@@ -62,14 +62,33 @@ function noterBorne(info) {
 }
 // Bornes du parcours (02/12/2026) : par défaut, une course suit les bornes de « Mon kit » (bornesAuto) ;
 // les modifier dans Réglages fixe la liste. Les anciennes courses restées sur « 1-5 » par défaut passent en auto.
+function melanger(l) {
+  const r = [...l];
+  for (let i = r.length - 1; i > 0; i--) { const k = Math.floor(Math.random() * (i + 1)); [r[i], r[k]] = [r[k], r[i]]; }
+  return r;
+}
+// Ordre de la manche 2 : différent de la manche 1, et qui ne commence pas par la dernière borne de la manche 1
+// (même borne 2 fois de suite = un seul pointage sur le bracelet)
+function tirerOrdre2(c) {
+  const o1 = C.ordreImpose(c); let o = melanger(c.bornes);
+  for (let i = 0; i < 30 && o1.length > 1 && (o[0] === o1[o1.length - 1] || (o1.length > 2 && JSON.stringify(o) === JSON.stringify(o1))); i++) o = melanger(c.bornes);
+  return o;
+}
 function course() {
   const c = D.courses.find((x) => x.id === D.courseActive) || null;
   if (c) {
     if (c.bornesAuto === undefined) c.bornesAuto = JSON.stringify(c.bornes) === '[1,2,3,4,5]';
-    if (c.mode === 'impose' && !c.modeDepart) c.mode = 'chrono';   // « Parcours imposé » retiré le 02/12/2026
     if (c.bornesAuto && typeof kit === 'function') {
       const n = bornesParcours().map((k) => k.numero).filter((x) => x > 0);
       if (n.length) c.bornes = [...new Set(n)];
+    }
+    // Parcours imposé : un ordre tiré au hasard, refait si les bornes de la course ont changé
+    const impose = c.mode === 'impose' || c.mode === 'manches';
+    if (impose && !c.modeDepart && JSON.stringify(C.ordreImpose(c)) !== JSON.stringify(c.ordre || [])) c.ordre = melanger(c.bornes);
+    // 2 manches : l'ordre de la manche 2, tiré lui aussi (modifiable jusqu'au TOP 2e manche)
+    if (c.mode === 'manches' && !c.departManche2) {
+      const o1 = C.ordreImpose(c), o2 = c.ordre2 || [];
+      if (JSON.stringify(C.ordreManche2(c)) !== JSON.stringify(o2) || (o1.length > 1 && o2[0] === o1[o1.length - 1])) c.ordre2 = tirerOrdre2(c);
     }
   }
   return c;
@@ -128,6 +147,8 @@ function tableau(entetes, lignes, vide = 'Rien pour l\'instant.') {
 
 // ---------------------------------------------------------------- borne
 const borne = new Borne();
+const canalDepart = 'BroadcastChannel' in window ? new BroadcastChannel('larace-depart') : null;   // écran géant du départ
+const canalEcran = 'BroadcastChannel' in window ? new BroadcastChannel('larace-ecran') : null;     // écran géant de l'arrivée
 let simulateur = null;
 
 // Une seule connexion à la fois : la connexion automatique (borne branchée, ouverture de la page) et le bouton
@@ -155,6 +176,48 @@ async function connecterVraiment(sim, mode) {
   }
   majEtat();
 }
+
+// 09/12/2026 : connexion automatique qui réessaie (après Ctrl+F5, une mise à jour, un branchement) : le port
+// peut rester quelques secondes « occupé » par l'ancienne page ou la carte qui redémarre. Sans message d'erreur.
+const journalAppli = (t) => { console.log('[connexion]', t); fetch('journal', { method: 'POST', body: `[navigateur] ${t}` }).catch(() => {}); };
+let autoEnCours = false, dernierAuto = 0;
+async function connecterAuto(essais = 8) {
+  if (autoEnCours || simulateur) return borne.connectee;
+  autoEnCours = true;
+  try {
+    for (let k = 0; k < essais; k++) {
+      if (borne.connectee) return true;
+      if (majEnCours && majEnCours.p < 1) return false;        // mise à jour en cours : on ne touche pas au port
+      const ps = ((await navigator.serial?.getPorts?.()) || []).filter((p) => p.getInfo().usbVendorId === 0x303a);
+      const libres = ps.filter((p) => !p.readable);
+      if (libres.length) {
+        try {
+          await borne.connecter(); await apresConnexion();
+          journalAppli(`connexion auto réussie (essai ${k + 1})`); return true;
+        } catch (e) {
+          journalAppli(`connexion auto, essai ${k + 1} : ${e.name || ''} ${e.message || e}`);
+          // port ouvert mais la carte se tait (restée en mode programmation) : on la redémarre normalement
+          if (borne.connectee && k >= 1) { journalAppli('pas de réponse : redémarrage de la carte'); await borne.redemarrer(); }
+          try { if (borne.connectee) await borne.deconnecter(); } catch (e2) { /* */ }
+        }
+      } else if (k === 0) journalAppli(`connexion auto : pas encore de borne (${ps.length} port${ps.length > 1 ? 's' : ''} connu${ps.length > 1 ? 's' : ''}, occupé${ps.length > 1 ? 's' : ''})`);
+      if (k < essais - 1) await new Promise((ok) => setTimeout(ok, 800 + k * 400));   // la carte redémarre, Windows la retrouve
+    }
+    return false;
+  } finally { autoEnCours = false; dernierAuto = Date.now(); majEtat(); }
+}
+// 09/12/2026 : filet de sécurité. Tant qu'aucune borne n'est connectée, on regarde toutes les 2 s si une borne déjà
+// autorisée est branchée et libre (après Ctrl+F5, une mise à jour, un rebranchement : l'événement « connect » de
+// Chrome arrive parfois trop tôt, ou pas du tout). Plus besoin de débrancher / rebrancher.
+setInterval(() => {
+  if (transportDisponible() !== 'webserial' || simulateur || borne.connectee || majEnCours || autoEnCours) return;
+  if (Date.now() - dernierAuto < 4000) return;
+  navigator.serial.getPorts().then((ps) => {
+    if (ps.some((p) => p.getInfo().usbVendorId === 0x303a && !p.readable)) connecterAuto(2);
+  }).catch(() => {});
+}, 2000);
+// on quitte / recharge la page : on rend le port tout de suite, sinon la page suivante le trouve « occupé »
+window.addEventListener('pagehide', () => { try { if (!simulateur) borne.deconnecter(); } catch (e) { /* */ } });
 
 async function apresConnexion() {
   let info = await borne.commande('info');
@@ -189,8 +252,12 @@ function appliquerKit(principaleId, texte) {
   }
   D.kit.bornes = neuf;
 }
+// La liste gardée par ce navigateur n'est qu'une copie : tant que la principale n'a pas été branchée depuis
+// l'ouverture de l'appli, Mon kit affiche « Branche ta borne principale » (09/12/2026)
+let principaleVue = false;
 async function synchroKit(info) {
   if (info.role !== 'principale' || !info.id_carte) return;
+  principaleVue = true;
   let r;
   try { r = await borne.commande('kit_lire'); } catch (e) { return; }   // firmware d'avant 1.1.0 : liste gardée ici seulement
   // 1. la clé : celle de la principale fait foi. Par le câble, on la reprend ; par le Bluetooth, elle ne circule pas.
@@ -239,6 +306,8 @@ function majEtat() {
   if (!borne.connectee) $('#sim').hidden = true;
   rendreKit();
   rendreGardePrincipale();
+  // carte débranchée : « Celle-ci, c'est ta borne principale ! » ne vaut plus (09/12/2026)
+  if (AS.ouvert && AS.attente === 'branche' && !borne.connectee) AS.msg = '';
   if (AS.ouvert) rendreAssistant();
 }
 
@@ -281,9 +350,11 @@ function surBadge(evt) {
   if (evt.erreur) { toast('Bracelet retiré trop vite'); return; }
   const b = evt.badge;
   if (b.uid === echo.uid && Date.now() < echo.jusqua) { echo.uid = null; return; }
-  if (ongletActif === 'depart') badgeDepart(b);
+  // « Synchroniser les bornes » ouvert (depuis Départ, 09/12/2026) : le badge posé est le messager, pas un départ
+  if (AS.ouvert && AS.attente === 'h-tour') badgeMessager(b);
+  else if (AS.ouvert && AS.attente?.startsWith('h-')) { /* h-poser : attendreMessager() le lit lui-même */ }
+  else if (ongletActif === 'depart') badgeDepart(b);
   else if (ongletActif === 'arrivee') badgeArrivee(b, evt.heure);
-  else if (AS.ouvert && AS.attente === 'h-tour') badgeMessager(b);
   else if (ongletActif === 'inscription') badgeInscription(b);
   rendreSimulateur();
 }
@@ -366,21 +437,43 @@ $$('#onglets button').forEach((b) => { b.onclick = () => ouvrirOnglet(b.dataset.
 
 // Inscription, Départ, Arrivée : rien ne marche sans la borne principale branchée -> on le dit, et on cache la page
 const PAGES_PRINCIPALE = ['inscription', 'depart', 'arrivee'];
+// Dessin d'une borne vue du dessus (09/12/2026), d'après le boîtier imprimé (Hardware/Boitiers/boitier_cube.py) :
+// 68 × 60 mm, coins R 6, 2 px par mm, bord avant (USB-C et bouton) en bas. Sur le couvercle, la cible de badge gravée
+// (CIBLE_D) : anneau de 22 mm + point central, au-dessus de l'antenne (centrée en largeur, à 16,5 mm du bord arrière).
+// Pas de dégradé (defs) : le même dessin est copié dans des pages cachées, un id de dégradé y casserait l'affichage.
+function dessinBorne({ cable = true, taille = 170 } = {}) {
+  return `<svg class="dessin-borne" viewBox="0 0 200 190" width="${taille}" height="${Math.round(taille * 190 / 200)}" aria-hidden="true">
+    <rect x="36" y="26" width="136" height="120" rx="13" fill="#3c2a00" opacity=".12"/>
+    ${cable ? `<g class="db-cable">
+      <path d="M97 170 C 97 182, 60 180, 14 178" fill="none" stroke="#2b2b2b" stroke-width="9" stroke-linecap="round"/>
+      <rect x="85" y="144" width="24" height="30" rx="6" fill="#2b2b2b"/>
+      <rect x="89" y="138" width="16" height="9" rx="3" fill="#c3c8cd"/>
+    </g>` : ''}
+    <!-- bouton (capuchon) qui dépasse du bord avant -->
+    <rect x="125" y="136" width="13" height="8" rx="3" fill="#f6f3ec" stroke="#93a3b2" stroke-width="2"/>
+    <!-- couvercle (PETG translucide) -->
+    <rect x="32" y="20" width="136" height="120" rx="12" fill="#eef3f8" stroke="#a9bccd" stroke-width="4"/>
+    <!-- cible de badge gravée : anneau Ø 22 mm (trait 1 mm) + point central -->
+    <circle cx="100" cy="53" r="21" fill="none" stroke="#9fb3c6" stroke-width="2.4"/>
+    <circle cx="100" cy="53" r="3.6" fill="#9fb3c6"/>
+  </svg>`;
+}
 function rendreGardePrincipale() {
   const ok = borne.connectee && borne.info?.role === 'principale';
   const autre = borne.connectee && borne.info && borne.info.role !== 'principale';
+  const btIci = transportDisponible() !== 'webserial' && bluetoothDisponible();
   const h = autre
-      ? `<div class="as-illus bouge">🔌</div><div class="as-titre">Ce n’est pas la borne principale</div>
+      ? `<div class="as-illus">${dessinBorne({ cable: false })}</div><div class="as-titre">Ce n’est pas la borne principale</div>
        <p class="as-texte">C’est ${borne.info.numero ? `la borne ${borne.info.numero}` : 'une autre borne'} qui est branchée. Débranche-la et branche la borne principale ★.</p>`
       : transportDisponible() === 'bluetooth'
       ? `<div class="as-illus bouge">📶</div><div class="as-titre">Connecte la borne principale</div>
        <p class="as-texte">Allume la borne principale ★ (avec sa pile), garde-la près de toi, puis choisis <b>MyStrow Race</b> dans la liste.</p>
        <button class="grand" data-garde="bluetooth">📶 Connecter en Bluetooth</button>`
-      : `<div class="as-illus bouge">🔌</div><div class="as-titre">Branche la borne principale</div>
+      : `<div class="as-illus">${dessinBorne()}</div><div class="as-titre">Branche la borne principale</div>
        <p class="as-texte">Branche la borne principale ★ sur ${transportDisponible() === 'natif' ? 'la tablette' : 'l’ordinateur'} avec le câble USB-C pour commencer.
-       ${bluetoothDisponible() ? '<br>Ou sans câble : allume-la et connecte-toi en <b>Bluetooth</b>.' : ''}</p>
+       ${btIci ? '<br>Ou sans câble : allume-la et connecte-toi en <b>Bluetooth</b>.' : ''}</p>
        ${transportDisponible() === 'natif' ? '' : '<button class="grand" data-garde="connecter">🔌 {{GO}}</button>'}
-       ${bluetoothDisponible() ? '<button class="grand bleu" data-garde="bluetooth">📶 Connecter en Bluetooth</button>' : ''}`;
+       ${btIci ? '<button class="grand bleu" data-garde="bluetooth">📶 Connecter en Bluetooth</button>' : ''}`;
   for (const id of PAGES_PRINCIPALE) {
     const page = document.getElementById(id); if (!page) continue;
     let g = page.querySelector(':scope > .garde');
@@ -446,7 +539,7 @@ async function heurePrincipale() {
 }
 async function ecrireBracelet(c, j, btn) {
   if (btn) enAttente(btn, true, 'Pose le bracelet…');
-  message('#insMessage', `Pose le bracelet de ${j.nom} sur la borne`, 'info');
+  toast(`🎽 Pose le bracelet de ${j.nom} sur la borne…`, 15000);   // en bulle en bas (09/12/2026), plus sous « Inscrire »
   try {
     const prepare = c.mode === 'battle' && C.numeroEquipe(j.equipe) && !c.modeDepart;
     const depart = prepare ? await heurePrincipale() : 0;
@@ -458,11 +551,12 @@ async function ecrireBracelet(c, j, btn) {
     j.uid = r.badge.uid;
     ignorerEcho(j.uid);
     enregistrer();
-    message('#insMessage', `✓ Inscription de ${j.nom} (n° ${j.numero})${depart ? ' : prêt pour la Battle royale ✅' : ''}`, 'ok');
-    ficheVue = j.numero; clearTimeout(minuterieFiche); minuterieFiche = setTimeout(() => { ficheVue = null; rendreInscription(); }, 5000);
+    toast(`✅ Inscription de ${j.nom} : c’est fait !${depart ? ' Prêt pour la Battle royale' : ''}`, 4000);
+    ficheVue = j.numero; clearTimeout(minuterieFiche);
+    minuterieFiche = setTimeout(() => { ficheVue = null; rendreInscription(); }, 5000);
     return true;
   } catch (e) {
-    message('#insMessage', erreurBorne(e), 'erreur');
+    toast(`⚠️ ${erreurBorne(e)}`, 6000);
     return false;
   } finally { if (btn) enAttente(btn, false); rendreInscription(); rendreDepart(); }
 }
@@ -478,8 +572,8 @@ rendreInsEquipe();
 
 $('#btnInscrire').onclick = async () => {
   const c = course(); const nom = $('#insNom').value.trim();
-  if (!nom) { message('#insMessage', 'Écris d\'abord le nom du joueur', 'erreur'); $('#insNom').focus(); return; }
-  if (!borne.connectee) { message('#insMessage', 'Connecte d\'abord la borne', 'erreur'); return; }
+  if (!nom) { toast('✏️ Écris d’abord le prénom du joueur'); $('#insNom').focus(); return; }
+  if (!borne.connectee) { toast('🔌 Branche d’abord la borne principale'); return; }
   const j = C.ajouterJoueur(c, nom, insEquipe);   // couleur choisie au-dessus (ou ensuite dans la liste des inscrits)
   enregistrer();
   if (await ecrireBracelet(c, j, $('#btnInscrire'))) { $('#insNom').value = ''; $('#insNom').focus(); rendreIdees(); }
@@ -542,14 +636,20 @@ function montrerFiche(num) {
   document.querySelector(`#insListe .fiche[data-num="${num}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   minuterieFiche = setTimeout(() => { ficheVue = null; rendreInscription(); }, 5000);
 }
+// Le joueur à qui appartient ce bracelet, ou null (09/12/2026) : il doit porter un joueur de la course ET être son
+// bracelet du moment (un ancien bracelet réécrit ailleurs garde un nom, mais ce n'est plus le sien).
+function joueurDuBracelet(c, b) {
+  if (b.type !== 'bracelet' || !b.valide || b.course !== c.id) return null;
+  const j = C.joueur(c, b.joueur);
+  return j && (!j.uid || j.uid === b.uid) ? j : null;
+}
 function badgeInscription(b) {
   const c = course();
-  if (b.type === 'bracelet' && b.valide) {
-    const j = b.course === c.id ? C.joueur(c, b.joueur) : null;
-    if (j) montrerFiche(j.numero);
-    // un bracelet d'une ancienne course est libre : l'inscription l'écrase
-    message('#insMessage', j ? `Ce bracelet est celui de ${j.nom} (n° ${j.numero})` : 'Bracelet libre : écris un prénom et appuie sur « Inscrire »', 'info');
-  } else if (b.type === 'vierge' || b.type === 'inconnu') message('#insMessage', 'Bracelet libre : écris un prénom et appuie sur « Inscrire »', 'info');
+  const j = joueurDuBracelet(c, b);
+  message('#insMessage', '', '');
+  // en bulle en bas (qui s'en va toute seule) ; tout le reste (neuf, autre course, ancien messager, abîmé) = non enregistré
+  if (j) { montrerFiche(j.numero); toast(`🎽 C’est le bracelet de ${j.nom}`); }
+  else toast('❓ Bracelet non enregistré : écris un prénom et appuie sur « Inscrire »');
 }
 
 // ---------------------------------------------------------------- DÉPART
@@ -561,6 +661,12 @@ const enEquipes = (c) => c.mode === 'battle' || c.joueurs.some((j) => j.equipe);
 
 function statutJoueur(c, j) {
   if (c.arrivees[j.numero]) return '<span class="etiquette ok">arrivé</span>';
+  if (C.deuxManches(c) && c.miTemps?.[j.numero]) {
+    const d2 = C.departManche2(c, j.numero, j.depart);
+    if (d2) return `<span class="etiquette" title="2e manche">2e manche ${depuis(d2)}</span>`;
+    if (c.prets2?.[j.numero] && c.prets2[j.numero] === j.depart) return '<span class="etiquette ok">✅ prêt 2e manche</span>';
+    return '<span class="etiquette ok">⏸️ mi-temps</span>';
+  }
   if (c.fin && j.depart) return '<span class="etiquette attention">pas rentré (course arrêtée)</span>';
   const pret = c.prets?.[j.numero];
   if (pret && pret === j.depart) {                  // prêt au départ groupé : part au top
@@ -573,19 +679,87 @@ function statutJoueur(c, j) {
 let confirmerRaz = false;   // « Tout remettre à zéro » en deux temps, dans la page
 const JEUX = {
   chrono: { ico: '⏱️', titre: 'Course contre la montre', texte: 'Toutes les bornes, dans l’ordre que tu veux. Le plus rapide gagne !' },
-  score: { ico: '🧭', titre: 'Orientation', texte: 'Trouve les bornes avant les autres : 1er = 10 pts, 2e = 5, 3e = 2, ensuite 1. Avant la fin du temps !' },
+  impose: { ico: '📍', titre: 'Parcours imposé', texte: 'Toutes les bornes, dans l’ordre affiché. Le plus rapide gagne !' },
+  manches: { ico: '📍', titre: 'Parcours imposé en 2 manches', texte: 'L’ordre affiché, puis mi-temps : on recache les bornes ailleurs, nouvel ordre, et c’est reparti !' },
+  score: { ico: '🧭', titre: 'Orientation', texte: 'Trouve les bornes avant les autres : 1er = 10 pts, 2e = 5, 3e = 2, ensuite 1.' },
+  orient2: { ico: '🧭', titre: 'Orientation en 2 manches', texte: 'Les points de l’orientation, 2 fois : mi-temps, on recache les bornes ailleurs, et on additionne !' },
+  marathon: { ico: '🏃', titre: 'Marathon', texte: 'Un max de bornes avant la fin du temps ! La même borne 2 fois de suite : −1 point.' },
   battle: { ico: '🏰', titre: 'Battle royale', texte: 'Capture les bornes aux couleurs de ton équipe !' },
 };
-$('#depJeu').onclick = (e) => {
-  const b = e.target.closest('[data-jeu]'); const c = course(); if (!b || !c || c.modeDepart) return;
+$('#depJeu').onclick = async (e) => {
+  const b0 = e.target.closest('[data-jeu]'); if (!b0) return;
+  if (course()?.fin && !await nouvelleCourseApresFin()) return;     // course finie : on en relance une
+  const b = b0; const c = course(); if (!c || c.modeDepart) return;
   if (c.mode === 'battle' && b.dataset.jeu !== 'battle') { c.prets = {}; for (const j of c.joueurs) j.depart = 0; }
   c.mode = b.dataset.jeu;
-  if (c.mode === 'battle') c.limiteMin = 5;             // battle royale : 5 min par défaut (03/12/2026, avant 10 ; modifiable, de 5 en 5)
+  if (c.mode === 'battle' || c.mode === 'marathon') c.limiteMin = 5;   // battle / marathon : 5 min par défaut (modifiable, dès 1 min)
   enregistrer(); toutRendre();
 };
+// Carrousel des jeux (09/12/2026) : flèches (cachées au bout), et le jeu choisi ramené en vue quand il change
+function flechesJeux() {
+  const l = $('#depJeu'), max = l.scrollWidth - l.clientWidth - 2;
+  document.querySelectorAll('.jeux-fleche').forEach((f) => { f.hidden = Number(f.dataset.defile) < 0 ? l.scrollLeft <= 2 : l.scrollLeft >= max; });
+}
+document.querySelectorAll('.jeux-fleche').forEach((f) => { f.onclick = () => { const l = $('#depJeu'); l.scrollBy({ left: Number(f.dataset.defile) * l.clientWidth * 0.9 }); }; });
+$('#depJeu').addEventListener('scroll', flechesJeux, { passive: true });
+window.addEventListener('resize', flechesJeux);
+let jeuMontre = null;
+function montrerJeuChoisi(c) {
+  const l = $('#depJeu'), b = l.querySelector('.jeu.actif');
+  if (b && jeuMontre !== c.mode && l.clientWidth) {
+    jeuMontre = c.mode;
+    if (b.offsetLeft < l.scrollLeft || b.offsetLeft + b.offsetWidth > l.scrollLeft + l.clientWidth) l.scrollTo({ left: b.offsetLeft - 8, behavior: 'instant' });
+  }
+  flechesJeux();
+}
 // Sonnerie de fin de partie (03/12/2026), cochée par défaut ; c.sonFin === false = coupée
 $('#depSonFin').onchange = () => { const c = course(); if (c) { c.sonFin = $('#depSonFin').checked; enregistrer(); if (c.sonFin) sonnerieFin(); } };
-$('#depLimite').onchange = () => {
+$('#depOrdre').onclick = async (e) => {
+  if (e.target.closest('[data-ordre2]')) {                 // 2 manches : nouvel ordre pour la manche 2 (avant son TOP)
+    const c = course(); if (c.departManche2 || c.fin) return;
+    const avant = JSON.stringify(c.ordre2);
+    for (let i = 0; i < 5 && JSON.stringify(c.ordre2) === avant && c.bornes.length > 1; i++) c.ordre2 = tirerOrdre2(c);
+    enregistrer(); rendreDepart(); return;
+  }
+  if (!e.target.closest('[data-ordre]')) return;
+  if (course()?.fin && !await nouvelleCourseApresFin()) return;
+  const c = course(); if (c.modeDepart) return;
+  const avant = JSON.stringify(c.ordre);
+  for (let i = 0; i < 5 && JSON.stringify(c.ordre) === avant && c.bornes.length > 1; i++) c.ordre = melanger(c.bornes);
+  if (c.mode === 'manches') c.ordre2 = tirerOrdre2(c);
+  enregistrer(); rendreDepart();
+};
+// 2 manches : la mi-temps a commencé (quelqu'un est revenu) et le TOP 2e manche n'est pas encore donné
+function phaseMiTemps(c) {
+  return C.deuxManches(c) && !!c.modeDepart && !c.fin && !c.departManche2 && Object.keys(c.miTemps || {}).length > 0;
+}
+// 2 manches : joueurs prêts pour la 2e manche (bracelet reposé au Départ pendant la mi-temps)
+function pretsManche2(c) { return c.joueurs.filter((j) => c.prets2?.[j.numero] && c.prets2[j.numero] === j.depart); }
+// Phase « 2e manche » pour ce joueur : la course 2 manches est lancée et soit la mi-temps a commencé (quelqu'un
+// est revenu, ou TOP 2 donné), soit lui-même est déjà revenu ou revient avec des bornes pointées.
+// Un joueur jamais parti reste en manche 1.
+function enManche2(c, j, b) {
+  return C.deuxManches(c) && !!c.modeDepart && !c.fin && !!j.depart
+    && (!!c.miTemps?.[j.numero] || !!c.departManche2 || Object.keys(c.miTemps || {}).length > 0 || (b.depart === j.depart && b.pointages?.length > 0));
+}
+// 2 manches : TOP de la 2e manche, quand les bornes sont recachées. Ceux qui ne sont pas encore revenus poseront
+// leur bracelet en rentrant (mi-temps) et repartiront tout de suite.
+async function topManche2() {
+  const c = course(); if (!c || !C.deuxManches(c) || c.departManche2 || c.fin) return;
+  const prets = pretsManche2(c);
+  if (!prets.length) { toast('✋ Pose d’abord au moins un bracelet sur la borne principale ★ (ici, dans Départ)', 5000); return; }
+  const manquent = c.joueurs.filter((j) => j.depart && !prets.includes(j));
+  if (manquent.length && !await demander({ illus: '✋', titre: `${manquent.length} joueur${manquent.length > 1 ? 's' : ''} pas prêt${manquent.length > 1 ? 's' : ''}`,
+    texte: `${manquent.map((j) => esc(j.nom)).join(', ')} n’${manquent.length > 1 ? 'ont' : 'a'} pas reposé son bracelet pour la 2e manche.<br><small>On peut partir quand même : ${manquent.length > 1 ? 'ils le poseront' : 'il le posera'} ici après le top.</small>`,
+    oui: '🚀 Partir quand même', non: 'On attend' })) return;
+  await compteARebours();
+  let t = maintenant();
+  try { if (borne.connectee) t = (await borne.commande('heure')).heure ?? t; } catch (e) { /* heure de l'appareil */ }
+  c.departManche2 = t; enregistrer(); message('#depMessage', '', ''); toutRendre();
+  ouvrirOnglet('arrivee');
+}
+$('#depLimite').onchange = async () => {
+  if (course()?.fin && !await nouvelleCourseApresFin()) { rendreDepart(); return; }
   const c = course(), v = Math.round(Number($('#depLimite').value));
   if (c && !c.modeDepart && v > 0) { c.limiteMin = v; enregistrer(); toutRendre(); }
 };
@@ -600,13 +774,34 @@ function rendreDepart() {
     : '<button class="petit discret" data-raz="demander">⏹️ Tout remettre à zéro</button>';
   // Type de jeu (02/12/2026 : choisi ici, plus dans Réglages), verrouillé comme le mode de départ
   $('#depJeu').innerHTML = Object.entries(JEUX).map(([k, g]) => `<button data-jeu="${k}" class="jeu ${c.mode === k ? 'actif' : ''}"
-      ${c.modeDepart && c.mode !== k ? 'disabled' : ''}><span class="jeu-ico">${g.ico}</span><b>${g.titre}</b><small>${g.texte}</small></button>`).join('');
-  $('#depLimiteBloc').hidden = c.mode !== 'score' && c.mode !== 'battle';
+      ${c.modeDepart && !c.fin && c.mode !== k ? 'disabled' : ''}><span class="jeu-ico">${g.ico}</span><b>${g.titre}</b><small>${g.texte}</small></button>`).join('');
+  requestAnimationFrame(() => montrerJeuChoisi(c));
+  const minute = c.mode === 'battle' || c.mode === 'marathon';   // jeux avec un temps de jeu (pas l'orientation)
+  $('#depLimiteBloc').hidden = !minute;
+  // Parcours imposé : l'ordre en grand, et « Changer l'ordre » tant que la course n'est pas lancée
+  const ordre = C.ordreImpose(c);
+  const suite = (o) => `<span class="ordre">${o.map((n) => `<span class="borne-n">${n}</span>`).join('<i>→</i>')}</span>`;
+  $('#depOrdre').hidden = c.mode !== 'impose' && !C.deuxManches(c);
+  if (c.mode === 'impose') $('#depOrdre').innerHTML = `<b>📍 L’ordre :</b>${suite(ordre)}
+    ${c.modeDepart && !c.fin ? '' : '<button class="petit discret" data-ordre="1">🔀 Changer l’ordre</button>'}`;
+  if (C.deuxManches(c)) {
+    // orientation en 2 manches : pas d'ordre, seulement la mi-temps
+    const imp = c.mode === 'manches';
+    const o1 = imp ? `<b>📍 Manche 1 :</b>${suite(ordre)}` : '<b>🧭 Manche 1</b>';
+    const o2 = imp ? `<b>📍 Manche 2 :</b>${suite(C.ordreManche2(c))}` : '<b>🧭 Manche 2</b>';
+    const lancee = c.modeDepart && !c.fin;
+    $('#depOrdre').innerHTML = !lancee
+      ? `${o1}${imp ? '<button class="petit discret" data-ordre="1">🔀 Changer l’ordre</button>' : ''}
+         <small class="mi-aide">⏸️ À la mi-temps, chacun pose son bracelet à l’arrivée. Tu recaches les bornes ailleurs, puis chacun repose son bracelet ici et TOP 2e manche${imp ? ' (nouvel ordre)' : ''}.</small>`
+      : !c.departManche2
+      ? `${o1}${imp && phaseMiTemps(c) ? `<div class="mi-ligne">${o2}<button class="petit discret" data-ordre2="1">🔀 Changer</button></div>` : ''}`
+      : o2;
+  }
   $('#depBattle').hidden = c.mode !== 'battle' || !!c.modeDepart;
   if (document.activeElement !== $('#depLimite')) $('#depLimite').value = c.limiteMin || 30;
-  $('#depSonFinBloc').hidden = c.mode !== 'battle';
+  $('#depSonFinBloc').hidden = !minute;
   $('#depSonFin').checked = c.sonFin !== false;
-  $('#depLimite').disabled = !!c.modeDepart;
+  $('#depLimite').disabled = !!c.modeDepart && !c.fin;
   // 07/12/2026 : départ TOUS ENSEMBLE par défaut, aussi en course individuelle (chacun pose son bracelet = prêt,
   // puis TOP : 3, 2, 1, GO avec 3 bips). « Chacun son tour » reste possible sans équipes.
   const choixLibre = !c.modeDepart && !enEquipes(c);
@@ -623,7 +818,9 @@ function rendreDepart() {
   const prets = c.joueurs.filter((j) => c.prets?.[j.numero] && c.prets[j.numero] === j.depart);
   const manquent = c.joueurs.filter((j) => !prets.includes(j));
   const tousPrets = c.joueurs.length > 0 && !manquent.length;
-  $('#depQui').innerHTML = pb
+  $('#depQui').innerHTML = c.fin
+    ? '🏁 <b>Course terminée.</b> On en refait une ? Chacun repose son bracelet sur la <b>borne principale ★</b>, puis <b>TOP DÉPART</b>.'
+    : pb
     ? `<span class="dep-pb">⚠️ <b>Équipes pas prêtes</b> : ${pb}.</span><br><small>Change les couleurs dans la liste des joueurs (ou mets tout le monde « sans équipe » pour un départ individuel).</small>`
     : modeDepart === 'groupe' && !c.departGroupe
     ? `${choix}<div class="etapes">
@@ -635,13 +832,43 @@ function rendreDepart() {
     ? '🚦 <b>Départ tous ensemble</b> : c’est parti ! Un retardataire pose son bracelet sur la borne principale pour partir.'
     : `${choix}<p>🏃 <b>Chacun son tour</b> : chacun part quand il pose son bracelet sur la <b>borne principale ★</b>.</p>`;
   $('#btnTopDepart').classList.toggle('pulse', tousPrets && !c.departGroupe);
+  $('#btnTopDepart').classList.toggle('bloque', !prets.length && !c.departGroupe);   // aucun bracelet posé : pas de TOP
   $('#btnTopDepart').textContent = c.departGroupe ? 'TOP DÉPART' : tousPrets ? '🚀 TOP DÉPART !' : `TOP DÉPART${prets.length ? ` (${manquent.length} pas prêt${manquent.length > 1 ? 's' : ''})` : ''}`;
-  $('#depVerrou').hidden = !c.modeDepart;
+  // top donné : plus de bouton TOP DÉPART ni de consigne « avant le top » (09/12/2026) ; il revient après remise à zéro
+  const topDonne = !!c.departGroupe && !c.fin;
+  $('#btnTopDepart').hidden = topDonne;
+  $('#depGroupe .aide').hidden = topDonne;
+  $('#depVerrou').hidden = !c.modeDepart || !!c.fin;
   $('#depVerrou').textContent = `🔒 Course lancée : ${JEUX[c.mode]?.titre || ''}, ${c.modeDepart === 'groupe' ? 'départ tous ensemble' : 'départ chacun son tour'}. Pour changer, remets tout à zéro.`;
   $('#depIndividuel').hidden = modeDepart !== 'individuel';
   $('#depGroupe').hidden = modeDepart !== 'groupe';
   $('#depTop').textContent = c.departGroupe ? `Top donné à ${heureLocale(c.departGroupe)}` : '';
   $('#depTop').className = 'message ' + (c.departGroupe ? 'ok' : '');
+  // 2 manches (09/12/2026) : un seul gros bouton, au même endroit : TOP DÉPART, puis TOP 2e MANCHE à la mi-temps
+  if (C.deuxManches(c) && c.modeDepart && !c.fin) {
+    const partis2 = c.joueurs.filter((j) => j.depart), revenus = partis2.filter((j) => c.miTemps?.[j.numero]);
+    const prets2 = pretsManche2(c), tous = partis2.length > 0 && prets2.length === partis2.length;
+    const manquent2 = partis2.filter((j) => !prets2.includes(j));
+    if (phaseMiTemps(c)) {
+      $('#depQui').innerHTML = `<p>⏸️ <b>Mi-temps</b> : ${revenus.length} / ${partis2.length} revenu${revenus.length > 1 ? 's' : ''}. Recache les bornes à d’autres endroits.</p>
+        <div class="etapes">
+        <div class="etape ${tous ? 'faite' : ''}"><b class="num">1</b><div>Chacun repose son bracelet sur la <b>borne principale ★</b>
+          <div class="prets">✅ Prêts pour la 2e manche : <b>${prets2.length} / ${partis2.length}</b>${manquent2.length && manquent2.length <= 8 ? ` · il manque ${manquent2.map((j) => esc(j.nom)).join(', ')}` : ''}</div></div></div>
+        <div class="etape ${tous ? 'active' : ''}"><b class="num">2</b><div>Tout le monde est prêt ? Appuie sur <b>TOP 2e MANCHE</b> :
+          3, 2, 1… <b>GO !</b> 🚀</div></div></div>`;
+      $('#btnTopDepart').hidden = false;
+      $('#btnTopDepart').classList.toggle('pulse', tous);
+      $('#btnTopDepart').classList.toggle('bloque', !prets2.length);
+      $('#btnTopDepart').textContent = tous ? '🚀 TOP 2e MANCHE !' : `TOP 2e MANCHE${prets2.length ? ` (${manquent2.length} pas prêt${manquent2.length > 1 ? 's' : ''})` : ''}`;
+      $('#depGroupe').hidden = false; $('#depIndividuel').hidden = true; $('#depGroupe .aide').hidden = true;
+    } else if (c.departManche2) {
+      $('#depQui').innerHTML = '🚦 <b>2e manche</b> : c’est parti ! Un retardataire pose son bracelet sur la borne principale pour repartir.';
+      $('#depTop').textContent = `Top 2e manche donné à ${heureLocale(c.departManche2)}`;
+      $('#depGroupe').hidden = false; $('#depIndividuel').hidden = true;
+    } else if (c.departGroupe || c.modeDepart === 'individuel') {
+      $('#depQui').innerHTML = '⏱️ <b>Manche 1 en cours.</b> À la mi-temps, chacun pose son bracelet à l’<b>arrivée</b> 🏁, puis on revient ici pour la 2e manche.';
+    }
+  }
   const partis = c.joueurs.filter((j) => j.depart).length;
   const avantTop = modeDepart === 'groupe' && !c.departGroupe;
   $('#depCompte').textContent = `${avantTop ? 'prêts ' : ''}${partis} / ${c.joueurs.length}`;
@@ -684,7 +911,12 @@ $('#depQui').onclick = (e) => {
 
 $('#btnTopDepart').onclick = async () => {
   const c = course();
+  if (phaseMiTemps(c)) return topManche2();          // même bouton : TOP 2e MANCHE à la mi-temps
   if (c.fin && !await nouvelleCourseApresFin()) return;
+  // 09/12/2026 : pas de TOP sans au moins un bracelet posé (on peut partir à un seul)
+  if (!c.departGroupe && !c.joueurs.some((j) => c.prets?.[j.numero] && c.prets[j.numero] === j.depart)) {
+    toast('✋ Pose d’abord au moins un bracelet sur la borne principale ★', 5000); return;
+  }
   const pasPrets0 = c.departGroupe ? [] : c.joueurs.filter((j) => !(c.prets?.[j.numero] && c.prets[j.numero] === j.depart));
   if (pasPrets0.length && !await demander({ illus: '✋', titre: `${pasPrets0.length} joueur${pasPrets0.length > 1 ? 's' : ''} pas prêt${pasPrets0.length > 1 ? 's' : ''}`,
     texte: `${pasPrets0.map((j) => esc(j.nom)).join(', ')} n’${pasPrets0.length > 1 ? 'ont' : 'a'} pas posé son bracelet sur la borne principale.<br><small>On peut partir quand même : ${pasPrets0.length > 1 ? 'ils le poseront' : 'il le posera'} après le top.</small>`,
@@ -701,6 +933,7 @@ $('#btnTopDepart').onclick = async () => {
   // ceux qui n'ont pas posé leur bracelet avant le top : ils le posent maintenant pour partir
   const pasPrets = c.joueurs.filter((j) => !c.prets?.[j.numero]);
   if (pasPrets.length) toast(`⚠️ ${pasPrets.map((j) => j.nom).join(', ')} : pose ton bracelet sur la borne principale pour partir !`, 8000);
+  ouvrirOnglet('arrivee');                               // 09/12/2026 : la course est lancée, on attend les arrivées
 };
 
 $('#depRaz').onclick = (e) => {
@@ -717,6 +950,7 @@ $('#depRaz').onclick = (e) => {
 
 // 3, 2, 1, GO ! en plein écran (le top est pris au GO)
 async function compteARebours() {
+  canalDepart?.postMessage({ cmd: 'rebours' });          // écran géant du départ : 3, 2, 1, GO ! en même temps
   const r = $('#rebours'), span = r.querySelector('span');
   r.hidden = false;
   for (const t of ['3', '2', '1', 'GO !']) {
@@ -733,10 +967,11 @@ async function badgeDepart(b) {
   const pose = maintenant();   // heure de pose (si c'est en fait une arrivée, on compte celle-là, pas le clic)
   const c = course();
   if (departEnCours) return;
-  if (b.type !== 'bracelet' || !b.valide) { message('#depMessage', 'Bracelet non inscrit', 'erreur'); return; }
-  if (b.course !== c.id) { message('#depMessage', 'Bracelet d\'une autre course', 'erreur'); return; }
-  const j = C.joueur(c, b.joueur);
-  if (!j) { message('#depMessage', `Bracelet n° ${b.joueur} inconnu dans cette course`, 'erreur'); return; }
+  // 09/12/2026 : bracelet pas inscrit (vierge, autre course, joueur supprimé) : petite bulle en bas
+  const inconnu = () => { message('#depMessage', '', ''); toast('❓ Bracelet non enregistré'); };
+  const j = joueurDuBracelet(c, b);
+  if (!j) return inconnu();
+  if (enManche2(c, j, b)) return badgeDepartManche2(c, j, b, pose);
   // course finie (tout le monde arrivé ou arrêtée) : poser un bracelet au départ lance une nouvelle course
   if (c.fin) { if (!await nouvelleCourseApresFin()) return; }
   // Groupé AVANT le top : le joueur est « prêt » (heure de pose écrite, le chrono partira du top).
@@ -763,18 +998,57 @@ async function badgeDepart(b) {
   departEnCours = true;
   try {
     // l'équipe est réécrite au départ (elle a pu changer depuis l'inscription)
-    const r = await borne.surBadge('depart', { ...(heure ? { heure } : {}), joueur: C.numeroBracelet(j) }, 5000);
+    // uid : la borne n'écrit que sur CE bracelet (fw 1.1.1) ; un autre posé entre-temps est refusé (09/12/2026)
+    const r = await borne.surBadge('depart', { ...(heure ? { heure } : {}), joueur: C.numeroBracelet(j), uid: b.uid }, 5000);
+    if (r.badge.uid !== b.uid) {
+      // firmware plus ancien : il a écrit sur un autre bracelet. On ne l'enregistre pas, et on prévient.
+      message('#depMessage', '', '');
+      toast(`⚠️ Un autre bracelet a été posé trop vite : il porte maintenant le nom de ${j.nom}. Réinscris-le dans Inscription.`, 9000);
+      return;
+    }
+    for (const k of c.joueurs) if (k !== j && k.uid === r.badge.uid) k.uid = null;   // un bracelet = un seul joueur
     j.depart = r.badge.depart; j.uid = r.badge.uid; delete c.arrivees[j.numero];
     if (modeDepart === 'groupe' && !heure) c.prets[j.numero] = j.depart; else delete c.prets[j.numero];
     c.modeDepart ||= modeDepart;
     ignorerEcho(j.uid);
     enregistrer();
     message('#depMessage', modeDepart === 'groupe' && !heure ? `✅ ${j.nom} est prêt !` : `🚀 C'est parti, ${j.nom} !`, 'ok');
+    canalDepart?.postMessage({ cmd: 'badge', numero: j.numero, nom: j.nom, pret: modeDepart === 'groupe' && !heure });
     if (modeDepart === 'groupe' && !heure) annonce({ illus: '✅', titre: `${j.nom} est prêt !`, texte: 'Attends le TOP départ…', duree: 3 });
     else annonce({ illus: '🚀', titre: `C’est parti, ${j.nom} !`, texte: 'Trouve toutes les bornes, et reviens poser ton bracelet ici 🏁' });
   } catch (e) {
-    message('#depMessage', erreurBorne(e), 'erreur');
+    if (/autre bracelet/.test(e.message)) { message('#depMessage', '', ''); toast(`✋ Ce n’est pas le bracelet de ${j.nom} : un bracelet à la fois, et garde-le posé jusqu’au bip !`, 6000); }
+    else message('#depMessage', erreurBorne(e), 'erreur');
   } finally { departEnCours = false; rendreDepart(); }
+}
+
+// 2 manches : bracelet posé au Départ pendant la mi-temps (ou après le TOP 2, retardataire). S'il revient de la
+// manche 1 sans être passé à l'Arrivée, sa mi-temps est notée d'abord (le bracelet a encore ses pointages).
+// Puis nouveau départ écrit (le bracelet est vidé) : prêt avant le TOP 2, ou parti au TOP 2 après.
+async function badgeDepartManche2(c, j, b, pose) {
+  const top = c.departManche2 || null;
+  if (b.depart && c.prets2?.[j.numero] === b.depart) { message('#depMessage', `${j.nom} est déjà prêt pour la 2e manche ✅`, 'info'); return; }
+  if (top && b.depart === top) { message('#depMessage', `${j.nom} est déjà parti au top 🚀`, 'info'); return; }
+  if (!c.miTemps?.[j.numero] || c.miTemps[j.numero].depart === b.depart) {
+    if (b.depart && b.depart === j.depart) noterMiTemps(c, j, b, pose);
+  }
+  if (!c.miTemps?.[j.numero]) { message('#depMessage', `${j.nom} : ce bracelet n’a pas fait la 1re manche`, 'erreur'); return; }
+  departEnCours = true;
+  try {
+    const r = await borne.surBadge('depart', { ...(top ? { heure: top } : {}), joueur: C.numeroBracelet(j), uid: b.uid }, 5000);
+    if (r.badge.uid !== b.uid) { toast('⚠️ Un autre bracelet a été posé trop vite : recommence avec un seul bracelet', 7000); return; }
+    j.depart = r.badge.depart; j.uid = r.badge.uid; delete c.arrivees[j.numero];
+    c.prets2 ||= {};
+    if (!top) c.prets2[j.numero] = j.depart; else delete c.prets2[j.numero];
+    ignorerEcho(j.uid); enregistrer();
+    message('#depMessage', top ? `🚀 C'est parti pour la 2e manche, ${j.nom} !` : `✅ ${j.nom} est prêt pour la 2e manche !`, 'ok');
+    canalDepart?.postMessage({ cmd: 'badge', numero: j.numero, nom: j.nom, pret: !top });
+    if (!top) annonce({ illus: '✅', titre: `${j.nom} est prêt !`, texte: 'Attends le TOP de la 2e manche…', duree: 3 });
+    else annonce({ illus: '🚀', titre: `C’est parti, ${j.nom} !`, texte: 'Les bornes dans l’ordre de la 2e manche, et reviens poser ton bracelet 🏁' });
+  } catch (e) {
+    if (/autre bracelet/.test(e.message)) toast(`✋ Ce n’est pas le bracelet de ${j.nom} : un bracelet à la fois, et garde-le posé jusqu’au bip !`, 6000);
+    else message('#depMessage', erreurBorne(e), 'erreur');
+  } finally { departEnCours = false; toutRendre(); }
 }
 
 // « parti depuis… » avance tout seul tant que l'onglet Départ est ouvert
@@ -785,14 +1059,19 @@ let derniereArrivee = null;
 function badgeArrivee(b, heure) {
   const c = course();
   const refus = (t) => { $('#arrResultat').className = 'resultat refus'; $('#arrResultat').innerHTML = `<div class="medaille">✋</div><div class="nom">${esc(t)}</div>`; };
-  if (b.type !== 'bracelet' || !b.valide) return refus('Bracelet non inscrit');
-  if (b.course !== c.id) return refus('Bracelet d\'une autre course');
-  const j = C.joueur(c, b.joueur);
-  if (!j) return refus(`Joueur n° ${b.joueur} inconnu`);
+  const j = joueurDuBracelet(c, b);
+  if (!j) return refus('Bracelet non enregistré');
   // le départ est écrit SUR le bracelet quand on le pose au Départ : sans ça, les bornes le refusent aussi (rouge)
   if (!b.depart) return refus(`${j.nom} n’a pas posé son bracelet au Départ !`);
   if (c.mode !== 'battle' && c.remiseAZero && b.depart < c.remiseAZero) return refus(`${j.nom} n’est pas reparti depuis la remise à zéro !`);
+  // 2 manches : bracelet encore de la manche 1 (même départ, ou pas encore de mi-temps) = mi-temps
+  if (C.deuxManches(c) && !c.fin) {
+    const mi = c.miTemps?.[j.numero];
+    if (!c.departManche2 && c.prets2?.[j.numero] === b.depart) return refus(`${j.nom} : bracelet prêt pour la 2e manche, attends le TOP !`);
+    if (!mi || mi.depart === b.depart) return badgeMiTemps(c, j, b, heure);
+  }
   const deja = c.arrivees[j.numero];
+  const nouvelle = !deja || deja.depart !== b.depart;   // vraie arrivée (pas un bracelet reposé) : annoncée sur l'écran géant
   // Même départ et déjà enregistré : on réaffiche sans changer le temps (bracelet reposé par erreur).
   if (!deja || deja.depart !== b.depart || b.pointages.length > deja.pointages.length) {
     c.arrivees[j.numero] = { heure: deja && deja.depart === b.depart ? deja.heure : (heure ?? maintenant()), depart: b.depart, pointages: b.pointages };
@@ -804,6 +1083,10 @@ function badgeArrivee(b, heure) {
   enregistrer();
   derniereArrivee = j.numero;
   afficherArrivee(c, j);
+  if (nouvelle) {
+    const t = c.mode !== 'battle' ? C.resultat(c, c.arrivees[j.numero], j.numero).temps : null;
+    canalEcran?.postMessage({ cmd: 'arrivee', numero: j.numero, nom: j.nom, temps: t != null ? C.formatTemps(t) : '' });
+  }
   // tout le monde est rentré : la course s'arrête toute seule (plus besoin de « Arrêter la course »)
   if (!c.fin && c.joueurs.length && c.joueurs.every((x) => c.arrivees[x.numero])) {
     C.arreter(c, maintenant()); enregistrer(); toutRendre();
@@ -812,22 +1095,77 @@ function badgeArrivee(b, heure) {
   rendreArrivee();
 }
 
+// Note la mi-temps d'un joueur (bracelet de la manche 1 lu). Rend true si c'est un nouveau retour.
+function noterMiTemps(c, j, b, heure) {
+  c.miTemps ||= {};
+  const deja = c.miTemps[j.numero], meme = deja && deja.depart === b.depart;
+  // même bracelet reposé sans nouvelle borne : on garde la 1re heure ; avec plus de bornes, c'est son vrai retour
+  // (ex. bracelet posé par erreur à l'Arrivée juste après le GO)
+  const plus = !meme || b.pointages.length > deja.pointages.length;
+  c.miTemps[j.numero] = plus ? { heure: heure ?? maintenant(), depart: b.depart, pointages: b.pointages } : deja;
+  enregistrer();
+  return plus;
+}
+function badgeMiTemps(c, j, b, heure) {
+  const meme = !noterMiTemps(c, j, b, heure);
+  delete c.arrivees[j.numero];
+  j.depart = b.depart; j.uid = b.uid;
+  enregistrer();
+  derniereArrivee = j.numero;
+  afficherMiTemps(c, j);
+  const t = C.resultatManche1(c, c.miTemps[j.numero], j.numero).temps;
+  if (!meme) canalEcran?.postMessage({ cmd: 'arrivee', numero: j.numero, nom: j.nom, temps: t != null ? C.formatTemps(t) : '', mi: true, repars: !!c.departManche2 });
+  const partis = c.joueurs.filter((x) => x.depart);
+  if (!meme && !c.departManche2 && partis.every((x) => c.miTemps[x.numero])) {
+    annonce({ illus: '⏸️', titre: 'Mi-temps !', couleur: 'orange', duree: 8,
+      texte: 'Tout le monde est revenu. Recache les bornes à d’autres endroits. Ensuite, dans <b>Départ</b> : chacun repose son bracelet, puis <b>TOP 2e MANCHE</b> 🚦' });
+  }
+  toutRendre();
+}
+// 2 manches : résultat de la manche 1, affiché quand le joueur pose son bracelet à la mi-temps
+function afficherMiTemps(c, j) {
+  const m = C.resultatManche1(c, c.miTemps[j.numero], j.numero);
+  const orient = c.mode === 'orient2';
+  const bornes = orient ? bornesOrientation(c.bornes, m.parBorne)
+    : m.ordre.map((n, i) => `<span class="borne ${i < m.ordreOk ? 'ok' : 'manque'}" style="animation-delay:${i * 70}ms">${n}</span>`).join('');
+  const nb = orient ? 0 : m.ordre.length - m.ordreOk;
+  const e = $('#arrResultat');
+  e.className = 'resultat ' + (nb ? 'incomplet' : 'bon');
+  e.innerHTML = `<div class="medaille">⏸️</div><div class="joueur">${avatar(j, 64)}<div class="nom">${esc(j.nom)}</div></div>
+    <div class="rang">Manche 1</div>${orient ? `<div class="temps">${m.points} pts</div><div class="aide">⏱️ ${C.formatTemps(m.temps)} · les points peuvent encore changer : d’autres n’ont peut-être pas fini</div>` : `<div class="temps">${C.formatTemps(m.temps)}</div>`}
+    <div class="bornes">${bornes}</div>
+    <div class="rang">${nb ? `Il manque ${nb} borne${nb > 1 ? 's' : ''}… ` : ''}${c.departManche2 ? '🚀 La 2e manche a commencé : va vite poser ton bracelet au Départ !' : 'Mi-temps ! Attends la 2e manche'}</div>`;
+}
+
+// Orientation : chaque borne avec la médaille du joueur (🥇 = premier à la trouver) et ses points
+function bornesOrientation(bornes, parBorne, decal = 0) {
+  return bornes.map((n, i) => { const pb = parBorne?.[n];
+    return `<span class="borne ${pb ? 'ok' : 'manque'}" style="animation-delay:${(i + decal) * 70}ms" ${pb ? `title="${pb.rang}e à la trouver : ${pb.points} pts"` : ''}>${n}${pb ? `<small>${MEDAILLES[pb.rang] || ''}+${pb.points}</small>` : ''}</span>`; }).join('');
+}
 function afficherArrivee(c, j, fete = true) {
   if (c.mode === 'battle') return afficherArriveeBattle(c, j);
   const a = c.arrivees[j.numero];
   const r = C.resultat(c, a, j.numero);
   const ligne = C.classement(c).find((l) => l.joueur === j);
   // en orientation, chaque borne trouvée montre le rang du joueur sur cette borne (🥇 = premier à la trouver) et ses points
-  const bornes = c.bornes.map((n, i) => { const pb = r.parBorne?.[n];
-    return `<span class="borne ${r.bornesOk.includes(n) ? 'ok' : 'manque'}" style="animation-delay:${i * 70}ms" ${pb ? `title="${pb.rang}e à la trouver : ${pb.points} pts"` : ''}>${n}${pb ? `<small>${MEDAILLES[pb.rang] || ''}+${pb.points}</small>` : ''}</span>`; }).join('');
-  const score = c.mode === 'score' ? `<div class="rang">${r.points} points${r.penalite ? ` − ${r.penalite} de retard` : ''} = <b>${r.total}</b></div>` : '';
+  const deux = c.mode === 'manches';
+  const liste = c.mode === 'impose' || deux ? r.ordre : c.bornes;
+  const bornes = c.mode === 'marathon' ? ''
+    : c.mode === 'orient2' ? `${bornesOrientation(c.bornes, r.parBorne1)}<span class="sep-manche">⏸️</span>${bornesOrientation(c.bornes, r.parBorne2, c.bornes.length)}`
+    : liste.map((n, i) => { const pb = r.parBorne?.[n];
+    const ok = deux ? r.okOrdre[i] : c.mode === 'impose' ? i < r.ordreOk : r.bornesOk.includes(n);
+    return `${deux && i === liste.length / 2 ? '<span class="sep-manche">⏸️</span>' : ''}<span class="borne ${ok ? 'ok' : 'manque'}" style="animation-delay:${i * 70}ms" ${pb ? `title="${pb.rang}e à la trouver : ${pb.points} pts"` : ''}>${n}${pb ? `<small>${MEDAILLES[pb.rang] || ''}+${pb.points}</small>` : ''}</span>`; }).join('');
+  const score = c.mode === 'score' ? `<div class="rang">${r.points} points = <b>${r.total}</b></div>`
+    : c.mode === 'orient2' ? `<div class="rang">Manche 1 : ${r.points1} + Manche 2 : ${r.points2} = <b>${r.total} points</b></div>`
+    : c.mode === 'marathon' ? `<div class="rang">🏃 ${r.bornesVues} borne${r.bornesVues > 1 ? 's' : ''}${r.doubles ? ` − ${r.doubles} fois la même` : ''} = <b>${r.total} point${Math.abs(r.total) > 1 ? 's' : ''}</b></div>` : '';
   const remarques = [...r.erreurs, r.falsifies ? `${r.falsifies} pointage(s) non reconnu(s)` : ''].filter(Boolean);
   const e = $('#arrResultat');
   e.className = 'resultat ' + (ligne?.complet ? 'bon' : 'incomplet');
   const medaille = ligne?.rang ? (MEDAILLES[ligne.rang] || '⭐') : '💪';
-  const nb = r.manquantes.length;
+  const nb = c.mode === 'marathon' || c.mode === 'orient2' ? 0 : c.mode === 'impose' || deux ? r.ordre.length - r.ordreOk : r.manquantes.length;
   e.innerHTML = `<div class="medaille">${medaille}</div><div class="joueur">${avatar(j, 64)}<div class="nom">${esc(j.nom)}</div></div>
     <div class="temps">${C.formatTemps(r.temps)}</div>${score}
+    ${deux || c.mode === 'orient2' ? `<div class="aide">Manche 1 : ${C.formatTemps(r.temps1)} · Manche 2 : ${C.formatTemps(r.temps2)}</div>` : ''}
     <div class="bornes">${bornes}</div>
     <div class="rang">${ligne?.rang ? `${({ 1: '🥇 ', 2: '🥈 ', 3: '🥉 ' })[ligne.rang] || ''}${ligne.rang}${ligne.rang === 1 ? 'er' : 'e'} !` : nb ? `Il manque ${nb} borne${nb > 1 ? 's' : ''}… presque !` : 'Bien joué !'}</div>
     ${remarques.length ? `<div class="aide">${esc(remarques.join(' · '))}</div>` : ''}`;
@@ -837,7 +1175,7 @@ function afficherArrivee(c, j, fete = true) {
 function rendreArrivee() {
   const c = course(); if (!c) return;
   rendreClassement();
-  if (derniereArrivee !== null && !c.arrivees[derniereArrivee]) derniereArrivee = null;
+  if (derniereArrivee !== null && !c.arrivees[derniereArrivee] && !c.miTemps?.[derniereArrivee]) derniereArrivee = null;
   if (derniereArrivee === null) { $('#arrResultat').className = 'resultat vide'; $('#arrResultat').innerHTML = '<div class="grosico">🏁</div>Pose ton bracelet sur la borne !'; }
 }
 
@@ -857,7 +1195,7 @@ $('#btnArreter').onclick = async () => {
 // Battle royale lancée : le temps de jeu défile en haut ; à 0, la partie s'arrête toute seule
 function rendreChronoJeu() {
   const c = course(), el = $('#chronoJeu'); if (!c || !el) return;
-  const fin = c.mode === 'battle' && c.departGroupe && !c.fin ? c.departGroupe + (c.limiteMin || 5) * 60 : 0;
+  const fin = (c.mode === 'battle' || c.mode === 'marathon') && c.departGroupe && !c.fin ? c.departGroupe + (c.limiteMin || 5) * 60 : 0;
   el.hidden = !fin;
   const grand = $('#depChrono'); grand.hidden = !fin;
   if (!fin) return;
@@ -865,8 +1203,9 @@ function rendreChronoJeu() {
   if (reste <= 0) {
     C.arreter(c, fin); enregistrer(); toutRendre();
     if (c.sonFin !== false && reste > -5) sonnerieFin();   // pas de sonnerie si l'appli est rouverte bien après la fin
-    toast('⏰ Temps écoulé ! Les bornes gardent leur couleur : va les voir et touche leurs couleurs dans le classement 🎨', 9000);
-    vueClassement = 'equipes'; ouvrirOnglet('arrivee');
+    if (c.mode === 'marathon') toast('⏰ Temps écoulé ! Tout le monde revient poser son bracelet à l’arrivée 🏁', 9000);
+    else { toast('⏰ Temps écoulé ! Les bornes gardent leur couleur : va les voir et touche leurs couleurs dans le classement 🎨', 9000); vueClassement = 'equipes'; }
+    ouvrirOnglet('arrivee');
     return;
   }
   const mmss = `${String(Math.floor(reste / 60)).padStart(2, '0')}:${String(reste % 60).padStart(2, '0')}`;
@@ -898,18 +1237,19 @@ function rendreArret() {
   const c = course(); if (!c) return;
   rendreChronoJeu();
   $('#btnArreter').hidden = !c.modeDepart || !!c.fin;
-  $('#arrArretee').hidden = !c.fin;
+  $('#arrArretee').hidden = true;     // 09/12/2026 : plus de « Course arrêtée à … » en haut à droite (inutile)
   if (c.fin) $('#arrArretee').textContent = `⏹️ Course arrêtée à ${heureLocale(c.fin)}`;
 }
 
 // ---------------------------------------------------------------- ÉCRAN GÉANT
 // Une seconde fenêtre (ecran.html) à glisser sur le vidéoprojecteur : attente animée, puis « Voir les résultats » :
 // 3, 2, 1 et le classement du dernier au premier. Elle lit les mêmes données (localStorage) ; on la pilote d'ici.
-const canalEcran = 'BroadcastChannel' in window ? new BroadcastChannel('larace-ecran') : null;
+// Écran géant du DÉPART (09/12/2026) : ecran.html?vue=depart, piloté par le canal « larace-depart »
+$('#btnEcranDepart').onclick = () => $('#btnEcran').onclick();   // 09/12/2026 : un seul écran géant (il suit la course)
 let fenetreEcran = null;
 $('#btnEcran').onclick = () => {
   // déjà ouverte : on la remet au début (écran d'attente animé), prête pour « Voir les résultats »
-  if (fenetreEcran && !fenetreEcran.closed) { canalEcran?.postMessage({ cmd: 'attente' }); fenetreEcran.focus(); toast('📺 Écran géant remis au début'); return; }
+  if (fenetreEcran && !fenetreEcran.closed) { canalEcran?.postMessage({ cmd: 'attente' }); fenetreEcran.focus(); toast('📺 L’écran géant est déjà ouvert'); return; }
   fenetreEcran = window.open('ecran.html', 'larace-ecran', 'popup,width=1280,height=720');
   if (!fenetreEcran) { toast('Chrome a bloqué la fenêtre : autorise les fenêtres pop-up pour cette page'); return; }
   $('#btnReveler').hidden = false;
@@ -985,7 +1325,8 @@ function rendreClassement() {
   if (!equipes) vueClassement = 'joueurs';
   $$('#claVue button').forEach((b) => b.classList.toggle('actif', b.dataset.vue === vueClassement));
   if (c.mode === 'battle') return rendreClassementBattle(c);
-  const score = c.mode === 'score';
+  if (C.deuxManches(c) && !c.departManche2 && !Object.keys(c.arrivees).length) return rendreClassementMiTemps(c);
+  const score = C.aPoints(c);
   if (vueClassement === 'equipes') {
     $('#claPodium').innerHTML = '';
     const eq = C.classementEquipes(c);
@@ -1004,14 +1345,29 @@ function rendreClassement() {
   const lignes = cl.map((l) => `<tr class="cliquable ${l.joueur.numero === derniereArrivee ? 'surligne' : ''}" data-num="${l.joueur.numero}"><td class="num"><b>${l.rang ? (MEDAILLES[l.rang] || l.rang) : 'NC'}</b></td><td>${nomJoueur(l.joueur)}</td>
     <td>${esc(l.joueur.equipe)}</td><td class="num">${C.formatTemps(l.r.temps)}</td>
     ${score ? `<td class="num">${l.r.total}</td>` : ''}
-    <td>${l.r.manquantes.length ? `<span class="etiquette erreur">manque ${l.r.manquantes.join(', ')}</span>` : '<span class="etiquette ok">toutes</span>'}
+    <td>${c.mode === 'marathon' ? `<span class="etiquette ok">🏃 ${l.r.bornesVues}</span>${l.r.doubles ? `<span class="etiquette erreur">${l.r.doubles} fois la même</span>` : ''}`
+      : l.r.manquantes.length ? `<span class="etiquette erreur">manque ${l.r.manquantes.join(', ')}</span>` : '<span class="etiquette ok">toutes</span>'}
         ${l.r.erreurs.map((x) => `<span class="etiquette erreur">${esc(x)}</span>`).join('')}</td></tr>`);
   $('#claTableau').innerHTML = tableau(['Rang', 'Nom', 'Équipe', 'Temps', ...(score ? ['Score'] : []), 'Bornes'], lignes, 'Personne n\'est encore arrivé.');
+}
+// 2 manches, avant le TOP 2e manche : les temps de la manche 1
+function rendreClassementMiTemps(c) {
+  $('#claPodium').innerHTML = '';
+  const orient = c.mode === 'orient2';
+  const lignes = c.joueurs.filter((j) => c.miTemps?.[j.numero]).map((j) => ({ j, m: C.resultatManche1(c, c.miTemps[j.numero], j.numero) }))
+    .sort(orient ? (a, b) => (b.m.points - a.m.points) || ((a.m.temps ?? 1e9) - (b.m.temps ?? 1e9))
+      : (a, b) => ((b.m.ordreOk === b.m.ordre.length) - (a.m.ordreOk === a.m.ordre.length)) || ((a.m.temps ?? 1e9) - (b.m.temps ?? 1e9)))
+    .map(({ j, m }) => `<tr class="cliquable ${j.numero === derniereArrivee ? 'surligne' : ''}" data-num="${j.numero}"><td>${nomJoueur(j)}</td>
+      <td>${esc(j.equipe)}</td><td class="num">${orient ? `${m.points} pts` : C.formatTemps(m.temps)}</td>
+      <td>${orient ? `<span class="etiquette ok">${Object.keys(m.parBorne).length} borne${Object.keys(m.parBorne).length > 1 ? 's' : ''}</span>`
+        : m.ordreOk === m.ordre.length ? '<span class="etiquette ok">toutes</span>' : `<span class="etiquette erreur">arrêté à la borne ${m.ordre[m.ordreOk]}</span>`}</td></tr>`);
+  $('#claTableau').innerHTML = tableau(['⏸️ Mi-temps', 'Équipe', 'Manche 1', 'Bornes'], lignes, 'Personne n’est encore revenu à la mi-temps.');
 }
 // Toucher un joueur du classement : son résultat (bornes pointées / manquantes) s'affiche à gauche
 $('#claTableau').onclick = (e) => {
   const tr = e.target.closest('tr[data-num]'); if (!tr) return;
-  const c = course(), j = C.joueur(c, Number(tr.dataset.num)); if (!j || !c.arrivees[j.numero]) return;
+  const c = course(), j = C.joueur(c, Number(tr.dataset.num)); if (!j) return;
+  if (!c.arrivees[j.numero]) { if (!C.deuxManches(c) || !c.miTemps?.[j.numero]) return; derniereArrivee = j.numero; afficherMiTemps(c, j); rendreClassement(); return; }
   derniereArrivee = j.numero;
   afficherArrivee(c, j, false);
   rendreClassement();
@@ -1074,7 +1430,13 @@ async function lancerMaj() {
     clearInterval(pousse);
     majEnCours = { ...majEnCours, p: 1, texte: 'Redémarrage…' }; rendreMaj();
     await new Promise((ok) => setTimeout(ok, 3000));
-    try { await borne.connecter(); majEnCours = null; await apresConnexion(); toast(`Borne mise à jour (v${texteVersion(v)}) ✅`); }
+    try {
+      majEnCours = null;
+      if (!(await connecterAuto(10))) throw new Error('pas reconnectée');
+      // on vérifie la version réellement installée (l'outil peut signaler une erreur alors que tout est écrit)
+      if (borne.info?.fw === v) toast(`Borne mise à jour (v${texteVersion(v)}) ✅`);
+      else toast(`La mise à jour n’a pas pris (la borne est en v${texteVersion(borne.info?.fw || 0)}) : relance « 🔄 Mettre à jour »`, 8000);
+    }
     catch (err) { majEnCours = null; toast(`Mise à jour faite (v${texteVersion(v)}) ✅ : reconnecte la borne pour vérifier`, 6000); }
   } catch (err) {
     clearInterval(pousse);
@@ -1110,6 +1472,11 @@ function firmware(fw) {
   const vieux = majDispo && fw < majDispo.version;
   return `<small class="fw ${vieux ? 'vieux' : ''}">firmware v${texteVersion(fw)}${vieux ? ` → v${texteVersion(majDispo.version)} dispo` : ' ✓'}</small>`;
 }
+// « la tablette » / « l'ordinateur » / Bluetooth : selon l'appareil où tourne l'appli (09/12/2026)
+function resteBranchee() {
+  const t = transportDisponible();
+  return t === 'bluetooth' ? 'Reste allumée près de toi' : `Reste branchée sur ${t === 'natif' ? 'la tablette' : 'l’ordinateur'}`;
+}
 function principale() { return Object.values(kit()).find((k) => k.role === 'principale') || null; }
 function bornesParcours() { return Object.values(kit()).filter((k) => k.role !== 'principale').sort((a, b) => a.numero - b.numero); }
 function prochainNumeroBorne() {
@@ -1118,59 +1485,120 @@ function prochainNumeroBorne() {
   return n;
 }
 
+// Mon kit (09/12/2026) : EN HAUT ce qui est branché, EN DESSOUS la liste du kit (dès que la principale a été vue).
+let configEnCours = false;                               // une carte neuve est en train d'être réglée
 function rendreKit() {
-  const el = $('#kitListe'); if (!el) return;
+  const el = $('#kitListe'), haut = $('#kitBranchee'); if (!el || !haut) return;
   const p = principale(), bornes = bornesParcours();
-  $('#kitCompte').textContent = (p ? 1 : 0) + bornes.length;
-  // une ligne par borne (façon téléphone) : jeton, nom, petite info, flèche ; toucher la ligne ouvre ses actions
-  const branchee = borne.connectee && borne.info?.id_carte;   // la carte branchée en ce moment (USB)
-  // mise à jour en cours : tout le reste est grisé et ne répond plus, on attend
   document.body.classList.toggle('maj-en-cours', !!majEnCours);
+  const branchee = borne.connectee && borne.info?.id_carte;   // la carte branchée en ce moment
+  haut.innerHTML = carteBranchee(p);
+  // la liste : seulement quand la principale a été branchée (c'est elle qui la garde)
+  const enKit = branchee && kit()[branchee];
+  $('#kitCarte').hidden = !principaleVue && !enKit;
+  $('#kitCompte').textContent = (p ? 1 : 0) + bornes.length;
+  $('#kitCompte').hidden = !principaleVue;
+  // « Ajouter une borne » (PC) : ouvre la liste de Chrome pour une carte jamais branchée ici ; les autres se connectent toutes seules
+  $('#kitAjouter').hidden = transportDisponible() !== 'webserial' || !!simulateur || borne.connectee;
   const ligne = (k) => `<button class="kit-ligne ${k.role === 'principale' ? 'p' : ''} ${k.id === branchee ? 'en-usb' : ''} ${majEnCours && majEnCours.id !== k.id ? 'grise' : ''}" data-id="${esc(k.id)}" data-kit="menu">
       ${jeton(k, true)}<span class="kit-nom">${k.role === 'principale' ? 'Borne principale' : `Borne ${k.numero}`}
         <small>${enDouble(k) ? `<span class="double">⚠️ Deux bornes ${k.role === 'principale' ? 'principales' : 'n° ' + k.numero} : touche pour changer son numéro</span>`
-          : k.role === 'principale' ? 'Reste branchée sur la tablette' : pile(k)}</small></span>
+          : k.role === 'principale' ? resteBranchee() : pile(k)}</small></span>
       ${majEnCours && majEnCours.id === k.id
         ? `<span class="branche-bloc maj"><b>🔄 ${Math.round(majEnCours.p * 100)} %</b><progress max="1" value="${majEnCours.p}"></progress><small>Ne débranche pas</small></span>`
         : k.id === branchee ? `<span class="branche-bloc"><span class="branche">branchée</span>${firmware(borne.info?.fw)}</span>
             ${majPossible() ? '<span class="maj-btn" data-kit="maj">🔄 Mettre à jour</span>' : ''}` : ''}<span class="fleche">›</span></button>`;
-  // carte branchée mais pas encore dans le kit (neuve) : on propose de l'ajouter
-  const neuve = branchee && !kit()[branchee] ? `<button class="kit-ligne vide en-usb" data-kit="ajouter">
-      <div class="jeton petit inconnu">?</div><span class="kit-nom">${borne.info?.numero || borne.info?.role === 'principale' ? 'Pas dans ton kit' : 'Borne neuve'}
-        <small>${borne.info?.role !== 'principale' && borne.info?.numero && bornes.some((k) => k.numero === borne.info.numero)
-          ? `Elle se croit borne ${borne.info.numero}, déjà prise : touche pour lui donner le n° ${prochainNumeroBorne()}`
-          : 'Touche pour l’ajouter au kit'}</small></span>
-      <span class="branche">branchée</span><span class="fleche">›</span></button>` : '';
-  // pas encore de principale : un seul grand message, la brancher (c'est elle qui connaît le kit)
-  const t = transportDisponible(), usb = t !== 'natif' && t !== 'bluetooth', bt = bluetoothDisponible();
-  const accueil = p ? '' : `<div class="kit-accueil">
-      <div class="as-illus bouge">⭐</div><div class="as-titre">Branche ta borne principale</div>
-      <p class="as-texte">C’est le cerveau de ton kit : elle se souvient de toutes tes bornes.<br>
-        ${t === 'bluetooth' ? 'Allume-la (avec sa pile) et garde-la près de toi.' : `Branche-la sur ${t === 'natif' ? 'la tablette' : 'l’ordinateur'} avec le câble USB-C${bt ? ', ou allume-la et connecte-toi en Bluetooth' : ''}.`}</p>
-      <div class="as-actions">${usb && !borne.connectee ? '<button class="grand" data-kit="connecter">🔌 C’est branché !</button>' : ''}
-        ${bt && !borne.connectee ? '<button class="grand bleu" data-kit="bluetooth">📶 Connecter en Bluetooth</button>' : ''}</div>
-      <button class="petit discret kit-premiere" data-kit="principale">Pas encore de borne principale ? Transforme une carte en borne principale</button>
-    </div>`;
-  el.innerHTML = `${majEnCours ? '<div class="message info maj-attente">⏳ <b>Mise à jour en cours</b> : patiente, ne débranche rien…</div>' : ''}${accueil}
-    ${D.kit.cleInconnue ? '<div class="message info">🔑 Pour ajouter des bornes depuis cet appareil, branche une fois la borne principale avec le câble USB.</div>' : ''}<div class="kit-liste">
-      ${p ? ligne(p) : ''}
-      ${bornes.map(ligne).join('')}
-      ${neuve}
-      ${bornes.length || neuve || !p ? '' : '<div class="kit-rien">Pas encore de borne de parcours : appuie sur « Ajouter une borne ».</div>'}
-    </div>`;
+  el.innerHTML = principaleVue ? `<div class="kit-liste">${p ? ligne(p) : ''}${bornes.map(ligne).join('')}
+      ${bornes.length ? '' : '<div class="kit-rien">Pas encore de borne de parcours : branche une carte neuve pour l’ajouter.</div>'}</div>`
+    : `<div class="kit-liste">${enKit ? ligne(enKit) : ''}</div>`;
   envoyerKitSiBesoin();
+}
+
+// La grande carte du haut : ce qui est branché en ce moment
+function carteBranchee(p) {
+  const t = transportDisponible(), usb = t === 'webserial', bt = t !== 'webserial' && bluetoothDisponible();
+  const info = borne.connectee ? borne.info : null;
+  const boite = (contenu, cls = '') => `<div class="carte kit-haut ${cls}">${contenu}</div>`;
+  const fw = info?.fw ? `<div class="kh-fw ${majDispo && info.fw < majDispo.version ? 'vieux' : ''}">firmware v${texteVersion(info.fw)}${majDispo && info.fw < majDispo.version ? '' : ' ✓ à jour'}</div>` : '';
+  const maj = majEnCours
+    ? `<div class="kh-maj"><b>🔄 ${Math.round(majEnCours.p * 100)} %</b><progress max="1" value="${majEnCours.p}"></progress><small>Ne débranche pas !</small></div>`
+    : majPossible() ? `<div class="ka-actions"><button class="ka-btn" data-kit="maj">🔄 Mettre à jour (v${texteVersion(majDispo.version)})</button></div>` : '';
+  // rien de branché
+  if (!info) {
+    if (principaleVue) return '';     // 09/12/2026 : plus de cadre « Branche une borne… » ; « Ajouter une borne » en haut de la liste
+    return boite(`<div class="kit-accueil">
+      <div class="kit-cable" aria-hidden="true"><span class="kc-app">${t === 'webserial' ? '💻' : '📱'}</span><span class="kc-fil"></span><span class="kc-borne">${dessinBorne({ cable: false, taille: 74 })}</span></div>
+      <div class="ka-titre">Branche ta borne principale</div>
+      <p class="ka-texte">C’est le <b>cerveau</b> de ton kit : elle se souvient de toutes tes bornes.</p>
+      <p class="ka-texte petit">${t === 'bluetooth' ? 'Allume-la (avec sa pile) et garde-la près de toi.' : `Relie-la ${t === 'natif' ? 'à la tablette' : 'à l’ordinateur'} avec le câble USB-C.${bt ? ' Ou allume-la et connecte-toi en Bluetooth.' : ''}`}</p>
+      ${usb || bt ? `<div class="ka-actions">${usb ? '<button class="ka-btn" data-kit="connecter">🔌 C’est branché !</button>' : ''}
+        ${bt ? '<button class="ka-btn bleu" data-kit="bluetooth">📶 Bluetooth</button>' : ''}</div>` : ''}
+    </div>`);
+  }
+  if (!info.id_carte) return boite(`<div class="ka-titre">Carte avec un ancien programme</div>
+    <p class="ka-texte">Il faut d’abord la mettre à jour.</p>${maj}`);
+  // carte déjà dans le kit : rien en haut, c'est sa ligne (en vert) qui montre version et mise à jour
+  if (kit()[info.id_carte]) return '';
+  // une carte neuve (ou d'un autre kit)
+  if (configEnCours) return boite(`<div class="as-illus bouge">⚙️</div><div class="ka-titre">Je prépare la borne…</div>
+    <p class="ka-texte">Ne la débranche pas !</p>`, 'neuve');
+  if (majPossible()) return boite(`<div class="as-illus">🆕</div><div class="ka-titre">Nouvelle carte !</div>
+    <p class="ka-texte">Avant de l’ajouter au kit, mets-la à jour.</p>${fw}${maj}`, 'neuve');
+  if (D.kit.cleInconnue) return boite(`<div class="as-illus">🆕</div><div class="ka-titre">Nouvelle carte !</div>
+    <p class="ka-texte">🔑 Pour ajouter des bornes depuis cet appareil, branche d’abord une fois la borne principale avec le câble USB.</p>`, 'neuve');
+  const n = info.role !== 'principale' && info.numero && !bornesParcours().some((x) => x.numero === info.numero) ? info.numero : prochainNumeroBorne();
+  return boite(`<div class="as-illus pop">🆕</div><div class="ka-titre">Nouvelle carte !</div>
+    <p class="ka-texte">Qu’est-ce qu’on en fait ?</p>
+    <div class="ka-actions">${p ? '' : '<button class="ka-btn jaune" data-kit="faire" data-numero="0">★ En faire la borne principale</button>'}
+      <button class="ka-btn" data-kit="faire" data-numero="${n}">${jeton({ numero: n }, true)} En faire la borne ${n}</button></div>`, 'neuve');
+}
+
+// Règle la carte branchée : numéro (0 = principale), clé du kit, heure, et son rôle EN DERNIER (il la fait
+// redémarrer). Rend '' si tout va bien, sinon le message d'erreur.
+async function configurerCarte(e) {
+  const info = borne.info;
+  if (!info?.id_carte) return 'Cette carte a un ancien programme : il faut la mettre à jour avant.';
+  if (D.kit.cleInconnue) return 'Cet appareil ne connaît pas encore la clé de ton kit : branche d’abord une fois la borne principale avec le câble USB.';
+  try {
+    if (e > 0) await borne.commande('numero', { numero: e });
+    await borne.commande('cle', { cle: D.kit.cle });
+    await borne.commande('regler_heure', { heure: maintenant() });
+    await borne.commande('couleur', { r: 0, g: 255, b: 0, ms: 1200 }).catch(() => {});
+    await borne.commande('bip', { type: 'ok' }).catch(() => {});
+    const role = e === 0 ? 'principale' : 'borne';
+    const fiche = { ...(await borne.commande('info')), role, numero: e };
+    // ce rôle (ou ce numéro) n'appartient plus qu'à cette carte
+    for (const [id, k] of Object.entries(kit()))
+      if (id !== fiche.id_carte && (e === 0 ? k.role === 'principale' : k.role !== 'principale' && k.numero === e)) delete kit()[id];
+    if (kit()[fiche.id_carte]) delete kit()[fiche.id_carte];   // ex-borne devenue principale (ou l'inverse)
+    noterBorne(fiche);
+    if (borne.info) Object.assign(borne.info, { role, numero: e });
+    if (info.role !== role) await borne.commande('role', { role });
+    return '';
+  } catch (err) {
+    return /role fixe|inconnue/.test(err.message) ? 'Cette carte a un ancien programme : il faut la mettre à jour avant.'
+      : `Oups (${err.message}). Débranche la carte, rebranche-la et réessaie.`;
+  }
+}
+async function faireCarte(e) {
+  if (configEnCours) return;
+  configEnCours = true; rendreKit();
+  const err = await configurerCarte(e);
+  configEnCours = false; rendreKit();
+  if (err) { toast(err, 7000); return; }
+  if (e === 0) annonce({ illus: jeton({ role: 'principale' }), titre: 'C’est ta borne principale !', couleur: 'orange',
+    texte: `Colle-lui une étoile ★. Pendant la course, c’est elle qui ${resteBranchee().replace('Reste', 'reste')}.`, duree: 6 });
+  else annonce({ illus: jeton({ numero: e }), titre: `Borne ${e} ajoutée !`, texte: `Écris « ${e} » dessus, puis débranche-la.`, duree: 6 });
 }
 
 $('#kit').onclick = (e) => {
   if (majEnCours) return;                              // on attend la fin de la mise à jour
   const b = e.target.closest('[data-kit]'); if (!b) return;
   const a = b.dataset.kit;
-  if (a === 'ajouter') ouvrirAjout(principale() ? 'ajout' : 'principale');   // kit vide : on commence par la principale
   if (a === 'menu') ouvrirMenu(b.dataset.id);
-  if (a === 'principale') ouvrirAjout('principale');
+  if (a === 'faire') faireCarte(parseInt(b.dataset.numero, 10));
   if (a === 'connecter') connecter(!!simulateur);
   if (a === 'bluetooth') connecter(false, 'bluetooth');
-  if (a === 'heure') ouvrirHeure();
   if (a === 'maj') lancerMaj();
 };
 
@@ -1205,7 +1633,7 @@ function rendreAssistant() {
   if (AS.attente.startsWith('h-')) return rendreHeure();
   const natif = transportDisponible() === 'natif';
   const cible = AS.cible && kit()[AS.cible];
-  const quoi = cible ? `la borne ${cible.numero}` : AS.mode === 'principale' ? 'ta borne principale' : 'ta nouvelle borne';
+  const quoi = cible ? `la borne ${cible.numero}` : AS.mode === 'principale' ? 'ta borne principale' : 'ta nouvelle borne de parcours';
   const erreur = AS.msg ? `<div class="message erreur">${esc(AS.msg)}</div>` : '';
   let h = '';
   const nomCible = cible && (cible.role === 'principale' ? 'borne principale' : `borne ${cible.numero}`);
@@ -1221,7 +1649,7 @@ function rendreAssistant() {
       <div class="as-actions"><button class="grand danger" data-as="retirer-oui" style="flex:1">Oui, retirer</button>
         <button class="grand" data-as="menu" style="flex:1">Non</button></div>`;
   } else if (AS.attente === 'branche') {
-    h = `<div class="as-illus bouge">🔌</div><div class="as-titre">Branche ${quoi}</div>
+    h = `<div class="as-illus">${dessinBorne()}</div><div class="as-titre">Branche ${quoi}</div>
       <p class="as-texte">Branche la carte sur ${natif ? 'la tablette' : 'l\'ordinateur'} avec le câble USB-C. Elle s'allume en bleu.</p>
       ${!borne.connectee ? `<button class="grand" data-as="connecter">${natif ? 'C\'est branché !' : 'C\'est branché : choisir la carte'}</button>` : ''}${erreur}`;
   } else if (AS.attente === 'travail') {
@@ -1232,7 +1660,7 @@ function rendreAssistant() {
       <button class="grand vert" data-as="fermer">✓ Terminé</button>`;
   } else if (AS.attente === 'fait' && AS.mode === 'principale') {
     h = `<div class="as-illus pop">${jeton({ role: 'principale' })}</div><div class="as-titre">C'est ta borne principale !</div>
-      <p class="as-texte">Colle-lui une étoile ★. Pendant la course, c'est elle qui reste branchée sur la tablette.</p>
+      <p class="as-texte">Colle-lui une étoile ★. Pendant la course, c'est elle qui ${resteBranchee().replace('Reste', 'reste')}.</p>
       ${AS.ancienne ? '<p class="as-texte">L\'ancienne principale a quitté le kit : pour la réutiliser, ajoute-la comme une borne.</p>' : ''}
       <button class="grand vert" data-as="fermer">Terminé</button>`;
   } else if (AS.attente === 'fait') {
@@ -1256,10 +1684,15 @@ async function assistantBranchee() {
       : `Ce n'est pas la borne ${k?.numero} ! Débranche-la et branche la bonne.`;
     rendreAssistant(); return;
   }
-  if (AS.mode === 'ajout' && connue) {
-    AS.msg = connue.role === 'principale' ? 'Celle-ci, c\'est ta borne principale ! Débranche-la et prends une autre carte.'
-      : `Celle-ci, c'est déjà la borne ${connue.numero} ! Débranche-la et prends une autre carte.`;
+  if (AS.mode === 'ajout' && connue?.role === 'principale') {
+    AS.msg = 'Celle-ci, c\'est ta borne principale ! Débranche-la et prends une autre carte.';
     rendreAssistant(); return;
+  }
+  if (AS.mode === 'ajout' && connue) {
+    // déjà dans le kit (souvent : on la branche pour la mettre à jour) : on ferme, sa ligne est dans la liste
+    fermerAssistant();
+    toast(`C’est déjà la borne ${connue.numero} : la voici dans ta liste`, 4500);
+    return;
   }
   // Carte déjà paramétrée (sur une autre tablette, ou liste effacée) : on garde son rôle et son numéro
   // s'ils sont libres dans le kit.
@@ -1267,38 +1700,18 @@ async function assistantBranchee() {
     if (info.role === 'principale' && !principale()) AS.mode = 'principale';
     else if (info.role !== 'principale' && info.numero && !bornesParcours().some((k) => k.numero === info.numero)) AS.numero = info.numero;
   }
-  if (D.kit.cleInconnue) {
-    AS.msg = 'Cet appareil ne connaît pas encore la clé de ton kit : branche d’abord une fois la borne principale avec le câble USB.';
-    rendreAssistant(); return;
-  }
   const e = AS.mode === 'principale' ? 0 : AS.numero;
   AS.msg = ''; AS.attente = 'travail'; rendreAssistant();
-  try {
-    // numéro, clé, heure d'abord ; le changement de rôle EN DERNIER : il fait redémarrer la carte, et on n'a
-    // pas besoin de s'y reconnecter (Chrome la voit comme un nouvel appareil après le redémarrage).
-    if (e > 0) await borne.commande('numero', { numero: e });
-    await borne.commande('cle', { cle: D.kit.cle });
-    await borne.commande('regler_heure', { heure: maintenant() });
-    await borne.commande('couleur', { r: 0, g: 255, b: 0, ms: 1200 }).catch(() => {});
-    await borne.commande('bip', { type: 'ok' }).catch(() => {});
-    const role = e === 0 ? 'principale' : 'borne';
-    const fiche = { ...(await borne.commande('info')), role, numero: e };
-    if (info.role !== role) await borne.commande('role', { role });
-    // ce rôle (ou ce numéro) n'appartient plus qu'à cette carte
-    for (const [id, k] of Object.entries(kit()))
-      if (id !== fiche.id_carte && (e === 0 ? k.role === 'principale' : k.role !== 'principale' && k.numero === e)) delete kit()[id];
-    if (kit()[fiche.id_carte]) delete kit()[fiche.id_carte];   // ex-borne devenue principale (ou l'inverse)
-    noterBorne(fiche);
-    AS.fait = e; AS.attente = 'fait';
-  } catch (err) {
-    AS.attente = 'branche';
-    AS.msg = /role fixe|inconnue/.test(err.message) ? 'Cette carte a un ancien programme : il faut la mettre à jour avant.'
-      : `Oups (${err.message}). Débranche la carte, rebranche-la et réessaie.`;
-  }
+  const err = await configurerCarte(e);
+  if (err) { AS.attente = 'branche'; AS.msg = err; } else { AS.fait = e; AS.attente = 'fait'; }
   rendreAssistant(); rendreKit();
 }
 
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && AS.ouvert && AS.attente !== 'travail') fermerAssistant();
+});
 $('#assistant').onclick = async (ev) => {
+  if (ev.target === ev.currentTarget && AS.attente !== 'travail') return fermerAssistant();   // clic à côté de la boîte
   const b = ev.target.closest('[data-as]'); if (!b) return;
   const a = b.dataset.as;
   if (a === 'fermer') return fermerAssistant();
@@ -1307,6 +1720,12 @@ $('#assistant').onclick = async (ev) => {
   if (a === 'h-recommencer') { const p = HEURE.proprio; ouvrirHeure(); HEURE.proprio = p; HEURE.forcer = p?.uid ?? null; return; }
   if (a === 'h-forcer' && AS.pris) { HEURE.forcer = AS.pris.uid; AS.pris = null; AS.msg = ''; return rendreAssistant(); }
   if (a === 'menu') { AS.attente = 'menu'; return rendreAssistant(); }
+  if (a === 'h-fini' && AS.attente === 'h-tour') return finirHeure();
+  if (a === 'h-limiter') {
+    // la course ne compte que les bornes synchronisées (les autres ne sont pas posées) ; une synchro de tout le kit la remet sur toutes
+    const c = course(); c.bornes = [...HEURE.vues].sort((x, y) => x - y); c.bornesAuto = false; enregistrer();
+    toast(`🎯 La course se joue avec les bornes ${c.bornes.join(', ')}`); rendreDepart(); return rendreAssistant();
+  }
   if (a === 'retirer-oui') { delete kit()[AS.cible]; enregistrer(); toast('Borne retirée du kit'); return fermerAssistant(); }
   if (a === 'renumeroter') return ouvrirAjout('numero', AS.cible);
   if (a === 'faire-principale') {
@@ -1378,8 +1797,15 @@ function badgeMessager(b) {
   noterComptesRendus(b);
   AS.msg = '';
   const manque = bornesParcours().filter((k) => !HEURE.vues.has(k.numero));
-  if (!manque.length) { AS.attente = 'h-fini'; rendreAssistant(); confettis($('#asCorps')); rendreBraceletPrete(b.uid); return; }
+  if (!manque.length) {
+    const c = course(); if (c && !c.bornesAuto) { c.bornesAuto = true; enregistrer(); }   // tout le kit : la course reprend toutes les bornes
+    finirHeure(); return;
+  }
   rendreAssistant();
+}
+// Fin de la synchronisation, avec toutes les bornes ou seulement une partie (09/12/2026 : « je n'en pose que 3 »)
+function finirHeure() {
+  AS.attente = 'h-fini'; AS.msg = ''; rendreAssistant(); confettis($('#asCorps')); rendreBraceletPrete(HEURE.uid);
 }
 // Bracelet emprunté à un joueur : redevient le sien (même départ ; ses pointages éventuels sont perdus)
 async function rendreBraceletPrete(uid) {
@@ -1406,7 +1832,7 @@ function rendreHeure() {
       ${HEURE.vues.has(k.numero) ? '✅' : '⏳'} Borne ${k.numero}</span>`).join('')}</div>`;
   let h;
   if (!principaleBranchee() && AS.attente === 'h-poser') {
-    h = `<div class="as-illus bouge">🔌</div><div class="as-titre">Branche la borne principale</div>
+    h = `<div class="as-illus">${dessinBorne()}</div><div class="as-titre">Branche la borne principale</div>
       <p class="as-texte">C’est elle qui connaît l’heure.</p>
       ${!borne.connectee ? `<button class="grand" data-as="connecter">${transportDisponible() === 'natif' ? 'C\'est branché !' : 'C\'est branché : choisir la carte'}</button>` : ''}${erreur}`;
   } else if (AS.attente === 'h-poser') {
@@ -1419,12 +1845,19 @@ function rendreHeure() {
       <p class="as-texte">Chaque borne fait un <b>bip vert</b>${course()?.mode === 'battle' ? ' et devient <b>blanche</b> (Battle royale)' : ''}.
         Ensuite, <b>repose-le sur la borne principale</b> pour vérifier.</p>
       ${pastilles}${erreur}
+      ${HEURE.vues.size ? `<div class="as-actions"><button class="grand vert" data-as="h-fini">✓ J’ai fini (${HEURE.vues.size} borne${HEURE.vues.size > 1 ? 's' : ''})</button></div>` : ''}
       <div class="as-actions"><button class="grand discret" data-as="h-recommencer" style="flex:1">↺ Recommencer</button>
         <button class="grand" data-as="fermer" style="flex:1">Plus tard</button></div>`;
   } else {
     h = `<div class="as-illus">🎉</div><div class="as-titre">${bilanHeure()} !</div>
       ${pastilles}
       <p class="as-texte">${HEURE.rendu ? esc(HEURE.rendu) : 'Le bracelet redevient normal : tu peux l’inscrire à un joueur.'}</p>
+      ${HEURE.vues.size && HEURE.vues.size < bornesParcours().length ? (() => {
+        const c = course(), n = HEURE.vues.size, deja = c && !c.bornesAuto && JSON.stringify(c.bornes) === JSON.stringify([...HEURE.vues].sort((a, b) => a - b));
+        const ces = n > 1 ? `ces ${n} bornes` : 'cette borne';
+        return deja ? `<p class="as-texte">🎯 La course se joue avec ${ces}.</p>`
+          : `<button class="grand" data-as="h-limiter">🎯 Jouer seulement avec ${ces}</button>`;
+      })() : ''}
       <button class="grand vert" data-as="fermer">✓ Terminé</button>`;
   }
   $('#asEtapes').innerHTML = '';
@@ -1433,7 +1866,7 @@ function rendreHeure() {
 
 // Tablette : une borne branchée pendant que l'appli est ouverte -> connexion automatique
 // (pas pendant une mise à jour : la borne redémarre en mode programmation, et l'appli lui volerait le port)
-surBranchement(() => { if (!borne.connectee && !majEnCours) setTimeout(() => { if (!majEnCours && !borne.connectee) connecter(); }, 600); });
+surBranchement(() => { if (!borne.connectee && !majEnCours) setTimeout(() => { if (!majEnCours && !borne.connectee) (transportDisponible() === 'webserial' ? connecterAuto() : connecter()); }, 600); });
 
 // ---------------------------------------------------------------- simulateur
 function rendreSimulateur() {
@@ -1476,7 +1909,7 @@ $('#simPrincipale').onclick = () => brancherSimule((s) => s.rebrancherPrincipale
 toutRendre();
 // une borne déjà autorisée est branchée à l'ouverture : on s'y connecte sans rien demander
 if (transportDisponible() === 'webserial') navigator.serial.getPorts().then((ps) => {
-  if (ps.some((p) => p.getInfo().usbVendorId === 0x303a) && !borne.connectee) connecter();
+  if (ps.some((p) => p.getInfo().usbVendorId === 0x303a) && !borne.connectee) connecterAuto();
 }).catch(() => {});
 // on revient sur l'onglet où on était (rechargement), sinon Mon kit
 ouvrirOnglet((() => { try { return sessionStorage.getItem('larace.onglet'); } catch (e) { return null; } })() || 'kit');

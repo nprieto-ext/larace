@@ -66,3 +66,30 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: radial-gradi
 
 .confetti { position: fixed; top: -30px; width: 16px; height: 24px; border-radius: 4px; pointer-events: none; z-index: 10; animation: tombe 3s ease-in forwards; }
 @keyframes tombe { to { transform: translateY(110vh) rotate(900deg); opacity: .2; } }
+
+/* écran du DÉPART (09/12/2026) : prénoms qui s'allument quand le bracelet est posé, annonce en grand, 3, 2, 1, GO ! */
+.depart-ecran { width: min(1600px, 100%); max-height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2.4vh; text-align: center; }
+.depart-ecran h1 { margin: 0; font: 400 12vh/1 var(--titre); color: var(--jaune); text-shadow: 0 .8vh 0 #00000055; }
+.depart-ecran .compteurs b small { font-size: .45em; opacity: .7; }
+.dj-grille { display: flex; flex-wrap: wrap; justify-content: center; gap: 1.6vh 1.4vw; overflow: hidden; padding: 1vh; }
+.dj { display: flex; align-items: center; gap: 1vw; font-size: 4.6vh; background: #ffffff0d; border: 2px solid #ffffff1a; border-radius: 99px;
+  padding: .8vh 2vw .8vh .8vh; opacity: .35; filter: grayscale(.8); transition: all .4s; }
+.dj b { font-weight: 700; }
+.dj.ok { opacity: 1; filter: none; background: #1fbf5b26; border-color: #1fbf5b; animation: pop .6s cubic-bezier(.2, 1.6, .5, 1); }
+.dj-annonce { text-align: center; display: flex; flex-direction: column; align-items: center; gap: 2vh; animation: pop .6s cubic-bezier(.2, 1.6, .5, 1); }
+.dj-annonce .avatar { font-size: 140px; }
+.dj-nom { font: 400 18vh/1 var(--titre); color: var(--jaune); text-shadow: 0 1vh 0 #00000066; }
+.dj-quoi { font-size: 6vh; font-weight: 700; }
+.decompte .chiffre.go { color: #1fbf5b; font-size: 40vh; }
+.attente .compteurs b small { font-size: .45em; opacity: .7; }
+.attente .dj-grille { max-width: min(1600px, 92vw); }
+/* explication des points (09/12/2026) */
+.resultats .bareme { margin: -1vh 0 2vh; text-align: center; font-size: 3vh; opacity: .8; }
+.explic { display: flex; flex-wrap: wrap; gap: .6vh .6vw; margin-top: .5vh; }
+.explic i { font-style: normal; font-size: 2.4vh; font-weight: 700; background: #ffffff1c; color: var(--creme); border-radius: 99px; padding: .3vh 1vw; white-space: nowrap; }
+.ligne.podium .explic i { background: #00000033; }
+.ordre-ecran { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 1vh 1.2vw; font-size: 5vh; }
+.ordre-ecran b { display: inline-flex; align-items: center; justify-content: center; width: 9vh; height: 9vh; border-radius: 50%;
+  background: #2f80ff; color: #fff; font: 400 6vh/1 var(--titre); box-shadow: 0 .6vh 0 #1b4fa3; }
+.ordre-ecran i { font-style: normal; opacity: .6; }
+.reste-jeu { font: 400 12vh/1 var(--titre); color: var(--jaune); letter-spacing: 2px; }
