@@ -369,7 +369,8 @@ function envoyerJoueursSiBesoin() {
     envoiJoueurs = envoiJoueurs.then(async () => {
       const t = texteJoueurs();
       if (t === (D.joueursEnvoye ?? '')) return;
-      try { await ecrireJoueursPrincipale(t); D.joueursEnvoye = t; enregistrer(); } catch (e) { /* au prochain branchement */ }
+      try { await ecrireJoueursPrincipale(t); D.joueursEnvoye = t; enregistrer(); }
+      catch (e) { if (!/trop de joueurs/.test(e.message)) setTimeout(envoyerJoueursSiBesoin, 5000); }   // 10/12 : on réessaie (sinon au prochain branchement)
     });
   }, 800);
 }
@@ -737,6 +738,20 @@ function montrerFiche(num) {
 }
 // Le joueur à qui appartient ce bracelet, ou null (09/12/2026) : il doit porter un joueur de la course ET être son
 // bracelet du moment (un ancien bracelet réécrit ailleurs garde un nom, mais ce n'est plus le sien).
+// Bracelet valide mais inscrit dans une autre course (autre appareil, autre liste de joueurs) : on le dit clairement
+function texteBraceletInconnu(c, b) {
+  if (b.type === 'vierge') return '❓ Bracelet neuf : pas encore inscrit.';
+  if (b.type === 'animateur') return '❓ C’est le bracelet de synchronisation des bornes, pas celui d’un joueur. Réinscris-le ici.';
+  if (b.type !== 'bracelet' || !b.valide) return '❓ Bracelet illisible ou d’un autre kit. Réinscris-le ici.';
+  if (b.course !== c.id) {
+    const autre = D.courses.find((x) => x.id === b.course), j = autre && C.joueur(autre, b.joueur);
+    return j ? `❓ Ce bracelet est celui de ${j.nom}, dans une autre course (« ${autre.nom} »). Réinscris-le ici.`
+      : '❓ Ce bracelet a été inscrit sur un autre appareil ou dans une autre course. Réinscris-le ici.';
+  }
+  const j = C.joueur(c, b.joueur);
+  if (!j) return `❓ Le joueur de ce bracelet (n°${b.joueur}) n’est plus dans la liste. Réinscris-le ici.`;
+  return `❓ Ce bracelet n’est plus celui de ${j.nom} : un autre bracelet a été inscrit à son nom. Réinscris-le ici.`;
+}
 function joueurDuBracelet(c, b) {
   if (b.type !== 'bracelet' || !b.valide || b.course !== c.id) return null;
   const j = C.joueur(c, b.joueur);
@@ -750,7 +765,7 @@ function badgeInscription(b) {
   if (j) { montrerFiche(j.numero); toast(`🎽 C’est le bracelet de ${j.nom}`); }
   // prénom déjà écrit et bracelet posé avant d'appuyer : on l'inscrit directement
   else if ($('#insNom').value.trim() && borne.connectee) $('#btnInscrire').click();
-  else toast('❓ Bracelet non enregistré : écris un prénom et appuie sur « Inscrire »');
+  else toast(`${texteBraceletInconnu(c, b).replace(' Réinscris-le ici.', '')} Écris un prénom et appuie sur « Inscrire ».`, 7000);
 }
 
 // ---------------------------------------------------------------- DÉPART
@@ -1080,7 +1095,7 @@ async function badgeDepart(b) {
   const c = course();
   if (departEnCours) return;
   // 09/12/2026 : bracelet pas inscrit (vierge, autre course, joueur supprimé) : petite bulle en bas
-  const inconnu = () => { message('#depMessage', '', ''); toast('❓ Bracelet non enregistré'); };
+  const inconnu = () => { message('#depMessage', '', ''); toast(texteBraceletInconnu(c, b), 6000); };
   const j = joueurDuBracelet(c, b);
   if (!j) return inconnu();
   if (enManche2(c, j, b)) return badgeDepartManche2(c, j, b, pose);
@@ -1172,7 +1187,7 @@ function badgeArrivee(b, heure) {
   const c = course();
   const refus = (t) => { $('#arrResultat').className = 'resultat refus'; $('#arrResultat').innerHTML = `<div class="medaille">✋</div><div class="nom">${esc(t)}</div>`; };
   const j = joueurDuBracelet(c, b);
-  if (!j) return refus('Bracelet non enregistré');
+  if (!j) return refus(texteBraceletInconnu(c, b).replace('❓ ', ''));
   // le départ est écrit SUR le bracelet quand on le pose au Départ : sans ça, les bornes le refusent aussi (rouge)
   if (!b.depart) return refus(`${j.nom} n’a pas posé son bracelet au Départ !`);
   if (c.mode !== 'battle' && c.remiseAZero && b.depart < c.remiseAZero) return refus(`${j.nom} n’est pas reparti depuis la remise à zéro !`);
