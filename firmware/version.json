@@ -1,8 +1,8 @@
 {
- "version": 10304,
- "fichier": "race_v10304.bin",
+ "version": 10305,
+ "fichier": "race_v10305.bin",
  "adresse": 65536,
- "taille": 685104,
- "sha256": "790d03a1fcc103e14f90dc2bfa02af77bf29b219eeeefbdac8538475250a2a35",
+ "taille": 685280,
+ "sha256": "8019182d165fbcc168b32800fea839e5fc6cb61cb0dc26755b335b1eb2f67be3",
  "date": "2026-12-10"
 }

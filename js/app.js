@@ -431,6 +431,9 @@ let ongletActif = 'kit';
 let echo = { uid: null, jusqua: 0 };
 function ignorerEcho(uid) { echo = { uid, jusqua: Date.now() + 4000 }; }
 function surBadge(evt) {
+  // 10/12/2026 : pendant une inscription, la borne peut signaler le bracelet juste avant d'écrire dessus (ancien contenu,
+  // vierge) : on ne dit pas « non enregistré », l'inscription s'en occupe.
+  if (inscriptionEnCours) return;
   if (evt.erreur) { toast('Bracelet retiré trop vite'); return; }
   const b = evt.badge;
   if (b.uid === echo.uid && Date.now() < echo.jusqua) { echo.uid = null; return; }
@@ -600,6 +603,15 @@ function ficheJoueur(c, j, depart = false) {
     <div class="actions"><button class="petit discret" data-action="reecrire">Réécrire</button>
       <button class="petit danger" data-action="suppr">Retirer</button></div>`}</div>`;
 }
+// Départ (10/12/2026) : une ligne par joueur (colonne étroite) ; pastilles d'équipe seulement si on joue en équipes
+function ligneJoueurDepart(c, j) {
+  const eq = C.EQUIPES.find((e) => e.nom === j.equipe);
+  const pastilles = enEquipes(c) && !c.modeDepart ? `<div class="pastilles-eq">${[{ nom: '', couleur: '#e5dccb' }, ...C.EQUIPES].map((e) =>
+    `<button class="pe ${(j.equipe || '') === e.nom ? 'actif' : ''}" data-action="equipe" data-eq="${e.nom}" style="--eq:${e.couleur}"
+      title="${e.nom || 'Sans équipe'}">${e.nom ? '' : '∅'}</button>`).join('')}</div>` : '';
+  return `<div class="dep-j ${j.numero === ficheVue ? 'vue' : ''}" data-num="${j.numero}" ${eq ? `style="--eq:${eq.couleur}"` : ''}>
+    ${avatar(j, 36)}<div class="dep-j-nom"><b>${esc(j.nom)}</b>${statutJoueur(c, j)}</div>${pastilles}</div>`;
+}
 const avisEquipes = (c) => { const pb = (c.mode === 'battle' || c.joueurs.some((j) => j.equipe)) && C.problemeEquipes(c);
   return pb ? `<p class="message erreur">👥 Pour jouer en équipes, ${pb}.</p>` : ''; };
 
@@ -621,7 +633,10 @@ function rendreInscription() {
 async function heurePrincipale() {
   try { return (await borne.commande('heure')).heure || maintenant(); } catch (e) { return maintenant(); }
 }
+let inscriptionEnCours = false;
 async function ecrireBracelet(c, j, btn) {
+  if (inscriptionEnCours) return false;
+  inscriptionEnCours = true;
   if (btn) enAttente(btn, true, 'Pose le bracelet…');
   toast(`🎽 Pose le bracelet de ${j.nom} sur la borne…`, 15000);   // en bulle en bas (09/12/2026), plus sous « Inscrire »
   try {
@@ -642,7 +657,7 @@ async function ecrireBracelet(c, j, btn) {
   } catch (e) {
     toast(`⚠️ ${erreurBorne(e)}`, 6000);
     return false;
-  } finally { if (btn) enAttente(btn, false); rendreInscription(); rendreDepart(); }
+  } finally { inscriptionEnCours = false; if (btn) enAttente(btn, false); rendreInscription(); rendreDepart(); }
 }
 // Couleur choisie avant d'inscrire (mémorisée pour le joueur suivant : on inscrit souvent une équipe d'affilée)
 let insEquipe = '';
@@ -733,6 +748,8 @@ function badgeInscription(b) {
   message('#insMessage', '', '');
   // en bulle en bas (qui s'en va toute seule) ; tout le reste (neuf, autre course, ancien messager, abîmé) = non enregistré
   if (j) { montrerFiche(j.numero); toast(`🎽 C’est le bracelet de ${j.nom}`); }
+  // prénom déjà écrit et bracelet posé avant d'appuyer : on l'inscrit directement
+  else if ($('#insNom').value.trim() && borne.connectee) $('#btnInscrire').click();
   else toast('❓ Bracelet non enregistré : écris un prénom et appuie sur « Inscrire »');
 }
 
@@ -874,9 +891,13 @@ function rendreDepart() {
     const o1 = imp ? `<b>📍 Manche 1 :</b>${suite(ordre)}` : '<b>🧭 Manche 1</b>';
     const o2 = imp ? `<b>📍 Manche 2 :</b>${suite(C.ordreManche2(c))}` : '<b>🧭 Manche 2</b>';
     const lancee = c.modeDepart && !c.fin;
+    const frise = `<div class="frise">
+        <span class="fr"><b>${imp ? '📍' : '🧭'} Manche 1</b><small>bracelet ici, TOP départ</small></span><i>→</i>
+        <span class="fr mi"><b>⏸️ Mi-temps</b><small>bracelet à l’arrivée, on recache les bornes</small></span><i>→</i>
+        <span class="fr"><b>${imp ? '📍' : '🧭'} Manche 2</b><small>bracelet ici, TOP 2e manche</small></span><i>→</i>
+        <span class="fr fin"><b>🏆 ${imp ? 'Temps additionnés' : 'Points additionnés'}</b><small>le classement final</small></span></div>`;
     $('#depOrdre').innerHTML = !lancee
-      ? `${o1}${imp ? '<button class="petit discret" data-ordre="1">🔀 Changer l’ordre</button>' : ''}
-         <small class="mi-aide">⏸️ À la mi-temps, chacun pose son bracelet à l’arrivée. Tu recaches les bornes ailleurs, puis chacun repose son bracelet ici et TOP 2e manche${imp ? ' (nouvel ordre)' : ''}.</small>`
+      ? `${frise}${imp ? `<div class="mi-ligne">${o1}<button class="petit discret" data-ordre="1">🔀 Changer l’ordre</button></div>` : ''}`
       : !c.departManche2
       ? `${o1}${imp && phaseMiTemps(c) ? `<div class="mi-ligne">${o2}<button class="petit discret" data-ordre2="1">🔀 Changer</button></div>` : ''}`
       : o2;
@@ -897,8 +918,8 @@ function rendreDepart() {
       Une borne pas blanche n’est pas en Battle royale :</span><button class="petit" data-sync="1">🔄 Synchroniser les bornes</button>`
     : `<span class="pt bleu"></span><span>Les bornes de parcours doivent être <b>bleues</b>.
       Sinon :</span><button class="petit" data-sync="1">🔄 Synchroniser les bornes</button>`;
-  const choix = choixLibre ? `<span class="choix-depart">${[['groupe', '🚦 Tous ensemble'], ['individuel', '🏃 Chacun son tour']]
-    .map(([k, t]) => `<button class="petit ${modeDepart === k ? 'actif' : 'discret'}" data-choix="${k}">${t}</button>`).join('')}</span>` : '';
+  $('#depChoix').innerHTML = choixLibre ? `<span class="choix-depart">${[['groupe', '🚦 Tous ensemble'], ['individuel', '🏃 Chacun son tour']]
+    .map(([k, t]) => `<button class="${modeDepart === k ? 'actif' : ''}" data-choix="${k}">${t}</button>`).join('')}</span>` : '';
   const prets = c.joueurs.filter((j) => c.prets?.[j.numero] && c.prets[j.numero] === j.depart);
   const manquent = c.joueurs.filter((j) => !prets.includes(j));
   const tousPrets = c.joueurs.length > 0 && !manquent.length;
@@ -907,21 +928,20 @@ function rendreDepart() {
     : pb
     ? `<span class="dep-pb">⚠️ <b>Équipes pas prêtes</b> : ${pb}.</span><br><small>Change les couleurs dans la liste des joueurs (ou mets tout le monde « sans équipe » pour un départ individuel).</small>`
     : modeDepart === 'groupe' && !c.departGroupe
-    ? `${choix}<div class="etapes">
+    ? `<div class="etapes">
         <div class="etape ${tousPrets ? 'faite' : ''}"><b class="num">1</b><div>Chacun pose son bracelet sur la <b>borne principale ★</b>
           <div class="prets">✅ Prêts : <b>${prets.length} / ${c.joueurs.length}</b>${manquent.length && manquent.length <= 8 ? ` · il manque ${manquent.map((j) => esc(j.nom)).join(', ')}` : ''}</div></div></div>
         <div class="etape ${tousPrets ? 'active' : ''}"><b class="num">2</b><div>Tout le monde est prêt ? Appuie sur <b>TOP DÉPART</b> :
           3, 2, 1… <b>GO !</b> (3 bips) et tout le monde part en même temps 🚀</div></div></div>`
     : modeDepart === 'groupe'
     ? '🚦 <b>Départ tous ensemble</b> : c’est parti ! Un retardataire pose son bracelet sur la borne principale pour partir.'
-    : `${choix}<p>🏃 <b>Chacun son tour</b> : chacun part quand il pose son bracelet sur la <b>borne principale ★</b>.</p>`;
+    : `<p>🏃 <b>Chacun son tour</b> : chacun part quand il pose son bracelet sur la <b>borne principale ★</b>.</p>`;
   $('#btnTopDepart').classList.toggle('pulse', tousPrets && !c.departGroupe);
   $('#btnTopDepart').classList.toggle('bloque', !prets.length && !c.departGroupe);   // aucun bracelet posé : pas de TOP
   $('#btnTopDepart').textContent = c.departGroupe ? 'TOP DÉPART' : tousPrets ? '🚀 TOP DÉPART !' : `TOP DÉPART${prets.length ? ` (${manquent.length} pas prêt${manquent.length > 1 ? 's' : ''})` : ''}`;
   // top donné : plus de bouton TOP DÉPART ni de consigne « avant le top » (09/12/2026) ; il revient après remise à zéro
   const topDonne = !!c.departGroupe && !c.fin;
   $('#btnTopDepart').hidden = topDonne;
-  $('#depGroupe .aide').hidden = topDonne;
   $('#depVerrou').hidden = !c.modeDepart || !!c.fin;
   $('#depVerrou').textContent = `🔒 Course lancée : ${JEUX[c.mode]?.titre || ''}, ${c.modeDepart === 'groupe' ? 'départ tous ensemble' : 'départ chacun son tour'}. Pour changer, remets tout à zéro.`;
   $('#depIndividuel').hidden = modeDepart !== 'individuel';
@@ -944,7 +964,9 @@ function rendreDepart() {
       $('#btnTopDepart').classList.toggle('pulse', tous);
       $('#btnTopDepart').classList.toggle('bloque', !prets2.length);
       $('#btnTopDepart').textContent = tous ? '🚀 TOP 2e MANCHE !' : `TOP 2e MANCHE${prets2.length ? ` (${manquent2.length} pas prêt${manquent2.length > 1 ? 's' : ''})` : ''}`;
-      $('#depGroupe').hidden = false; $('#depIndividuel').hidden = true; $('#depGroupe .aide').hidden = true;
+      $('#depGroupe').hidden = false; $('#depIndividuel').hidden = true;
+      $('#depTop').textContent = '';                                  // le « GO ! » de la manche 1 n'a plus lieu d'être
+      if (/^GO/.test($('#depMessage').textContent)) message('#depMessage', '', '');
     } else if (c.departManche2) {
       $('#depQui').innerHTML = '🚦 <b>2e manche</b> : c’est parti ! Un retardataire pose son bracelet sur la borne principale pour repartir.';
       $('#depTop').textContent = `Top 2e manche donné à ${heureLocale(c.departManche2)}`;
@@ -953,11 +975,17 @@ function rendreDepart() {
       $('#depQui').innerHTML = '⏱️ <b>Manche 1 en cours.</b> À la mi-temps, chacun pose son bracelet à l’<b>arrivée</b> 🏁, puis on revient ici pour la 2e manche.';
     }
   }
+  const btnTop = $('#btnTopDepart');
+  btnTop.dataset.tip = !btnTop.classList.contains('bloque') ? ''
+    : !c.joueurs.length ? 'Inscris d’abord des joueurs (onglet Inscription) ✏️'
+    : phaseMiTemps(c) ? 'Pas encore possible : au moins un joueur doit reposer son bracelet sur la borne principale ★ pour la 2e manche'
+    : 'Pas encore possible : au moins un joueur doit poser son bracelet sur la borne principale ★ (il est alors « prêt ✅ »)';
+  btnTop.title = btnTop.dataset.tip; $('#depTip').textContent = btnTop.dataset.tip;
   const partis = c.joueurs.filter((j) => j.depart).length;
   const avantTop = modeDepart === 'groupe' && !c.departGroupe;
   $('#depCompte').textContent = `${avantTop ? 'prêts ' : ''}${partis} / ${c.joueurs.length}`;
   $('#depListe').innerHTML = !c.joueurs.length ? '<div class="vide">Inscris d’abord des joueurs.</div>'
-    : `<div class="grille">${c.joueurs.map((j) => ficheJoueur(c, j, true)).join('')}</div>`;
+    : `<div class="dep-liste">${c.joueurs.map((j) => ligneJoueurDepart(c, j)).join('')}</div>`;
 }
 
 // La course est finie : on en relance une (même joueurs, même jeu ; départs et arrivées effacés), après un simple « oui »
@@ -988,7 +1016,7 @@ $('#depListe').onclick = (e) => {
   enregistrer(); toutRendre();
 };
 
-$('#depQui').onclick = (e) => {
+$('#depChoix').onclick = (e) => {
   const b = e.target.closest('[data-choix]'); const c = course(); if (!b || !c || c.modeDepart) return;
   c.choixDepart = b.dataset.choix; enregistrer(); rendreDepart();
 };
@@ -1826,7 +1854,7 @@ $('#assistant').onclick = async (ev) => {
   }
 };
 
-// ---- « Mettre les bornes à l'heure » (02/12/2026) : n'importe quel bracelet libre devient le messager.
+// ---- « Mettre les bornes à l'heure » (02/12/2026) : n'importe quel bracelet (même celui d'un joueur) devient le messager.
 // 1. posé sur la principale, il reçoit l'heure (carte animateur « MA ») ; 2. passé sur chaque borne, il leur
 // donne l'heure (bip vert) et chacune y laisse un compte rendu ; 3. reposé sur la principale, on coche les
 // bornes qui l'ont eu. Ensuite il redevient un bracelet comme les autres (l'inscription le réécrit).
@@ -1920,8 +1948,8 @@ function rendreHeure() {
       <p class="as-texte">C’est elle qui connaît l’heure.</p>
       ${!borne.connectee ? `<button class="grand" data-as="connecter">${transportDisponible() === 'natif' ? 'C\'est branché !' : 'C\'est branché : choisir la carte'}</button>` : ''}${erreur}`;
   } else if (AS.attente === 'h-poser') {
-    h = `<div class="as-illus bouge">🏷️</div><div class="as-titre">Prends un bracelet libre</div>
-      <p class="as-texte">Pose-le sur la <b>borne principale</b> : il devient le bracelet de synchronisation.</p>${erreur}
+    h = `<div class="as-illus bouge">🏷️</div><div class="as-titre">Prends un bracelet</div>
+      <p class="as-texte">N’importe lequel, même celui d’un joueur (il le retrouve à la fin) : pose-le sur la <b>borne principale</b>, il devient le bracelet de synchronisation.</p>${erreur}
       ${AS.pris && AS.msg ? `<button class="grand" data-as="h-forcer">👍 Emprunter le bracelet de ${esc(AS.pris.nom)}</button>
         <p class="as-texte"><small>Il redeviendra le sien à la fin.</small></p>` : ''}`;
   } else if (AS.attente === 'h-tour') {

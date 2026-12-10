@@ -62,54 +62,64 @@
       </div>
     </section>
 
-    <!-- DÉPART -->
+    <!-- DÉPART (10/12/2026 : jeu + départ sur 3/4 de la largeur, joueurs en liste compacte à droite) -->
     <section id="depart" class="page" data-couleur="vert">
-      <div class="colonnes">
-        <div class="carte couleur">
-          <h2>Quel jeu ?</h2>
-          <div class="jeux-bloc"><button class="petit jeux-fleche g" data-defile="-1" aria-label="Jeux précédents">‹</button>
-            <div id="depJeu" class="jeux"></div>
-            <button class="petit jeux-fleche d" data-defile="1" aria-label="Jeux suivants">›</button></div>
-          <!-- Parcours imposé (09/12/2026) : l'ordre des bornes, tiré au hasard -->
-          <div id="depOrdre" class="dep-ordre" hidden></div>
-          <p id="depBattle" class="aide" hidden>📣 Avant de jouer : <b>🔄 Synchroniser les bornes</b> (plus bas), pour que les
-            bornes passent en Battle royale (elles deviennent blanches). Chaque joueur choisit sa couleur à l'inscription :
-            son bracelet est alors prêt, tout le monde part directement au TOP.</p>
-          <label id="depLimiteBloc" class="dep-limite" hidden>⏳ Temps de jeu
-            <span><input id="depLimite" type="number" min="1" max="600" step="1" class="court"> min</span></label>
-          <!-- temps de jeu qui défile, en grand, une fois le TOP donné (03/12/2026) -->
-          <div id="depChrono" class="dep-chrono" hidden></div>
-          <label id="depSonFinBloc" class="dep-limite" hidden>🔔 Sonnerie à la fin du temps
-            <span><input id="depSonFin" type="checkbox"></span></label>
-          <h2>Départ</h2>
-          <!-- 07/12/2026 : départ « tous ensemble » par défaut (TOP), « chacun son tour » au choix sans équipes -->
-          <p id="depQui" class="dep-qui"></p>
-          <!-- vérification rapide avant de partir : couleur des bornes de parcours -->
-          <p id="depCouleur" class="dep-couleur"></p>
-          <p id="depVerrou" class="aide" hidden></p>
-          <div id="depIndividuel">
+      <div class="colonnes dep-colonnes">
+        <div class="carte couleur dep-principal">
+          <div class="dep-bloc">
+            <h2><span class="etape-n">1</span>Quel jeu ?</h2>
+            <div class="jeux-bloc"><button class="petit jeux-fleche g" data-defile="-1" aria-label="Jeux précédents">‹</button>
+              <div id="depJeu" class="jeux"></div>
+              <button class="petit jeux-fleche d" data-defile="1" aria-label="Jeux suivants">›</button></div>
+            <!-- ce qu'il faut savoir sur le jeu choisi : ordre des bornes, manches, temps de jeu -->
+            <div id="depOrdre" class="dep-ordre" hidden></div>
+            <p id="depBattle" class="aide" hidden>📣 Avant de jouer : <b>🔄 Synchroniser les bornes</b> (plus bas), pour que les
+              bornes passent en Battle royale (elles deviennent blanches). Chaque joueur choisit sa couleur à l'inscription :
+              son bracelet est alors prêt, tout le monde part directement au TOP.</p>
+            <div class="dep-reglages">
+              <label id="depLimiteBloc" class="dep-limite" hidden>⏳ Temps de jeu
+                <span><input id="depLimite" type="number" min="1" max="600" step="1" class="court"> min</span></label>
+              <label id="depSonFinBloc" class="dep-limite" hidden>🔔 Sonnerie à la fin
+                <span><input id="depSonFin" type="checkbox"></span></label>
+            </div>
+            <!-- temps de jeu qui défile, en grand, une fois le TOP donné (03/12/2026) -->
+            <div id="depChrono" class="dep-chrono" hidden></div>
           </div>
-          <div id="depGroupe" hidden>
-            <button id="btnTopDepart" class="grand vert">TOP DÉPART</button>
-            <div id="depTop" class="message"></div>
-            <p class="aide">Avant le top, chaque joueur pose son bracelet sur la borne principale : il est prêt ✅.
-              Au signal, appuie sur TOP DÉPART : tout le monde part en même temps. Un retardataire peut encore poser
-              son bracelet après le top.</p>
+          <div class="dep-bloc dep-go">
+            <div class="dep-tete"><h2><span class="etape-n">2</span>Départ</h2>
+              <!-- « tous ensemble » par défaut (TOP), « chacun son tour » au choix sans équipes -->
+              <div id="depChoix"></div></div>
+            <div class="dep-go-corps">
+              <div class="dep-go-texte">
+                <div id="depQui" class="dep-qui"></div>
+                <p id="depVerrou" class="aide" hidden></p>
+              </div>
+              <div id="depIndividuel"></div>
+              <div id="depGroupe" class="dep-go-bouton" hidden>
+                <div class="tip-zone"><button id="btnTopDepart" class="grand vert">TOP DÉPART</button>
+                  <div id="depTip" class="dep-tip" role="tooltip"></div></div>
+                <div id="depTop" class="message"></div>
+              </div>
+            </div>
+            <div id="depMessage" class="message grandmsg"></div>
+            <!-- vérification rapide avant de partir : couleur des bornes de parcours -->
+            <p id="depCouleur" class="dep-couleur"></p>
           </div>
-          <div id="depMessage" class="message grandmsg"></div>
           <!-- À lire aux joueurs avant de partir : ce que disent les bornes -->
           <div class="memo-bornes">
             <h3>📢 À dire aux joueurs</h3>
-            <div class="memo ok"><span class="led vert"></span><div><b>1 petit bip + vert</b>C’est bon, la borne est validée ✅</div></div>
-            <div class="memo ko"><span class="led rouge"></span><div><b>2 longs bips + rouge</b>Raté ! Retire le bracelet et <u>réessaie</u> sur la borne 🔁</div></div>
+            <div class="memo-ligne">
+              <div class="memo ok"><span class="led vert"></span><div><b>1 petit bip + vert</b>C’est bon, la borne est validée ✅</div></div>
+              <div class="memo ko"><span class="led rouge"></span><div><b>2 longs bips + rouge</b>Raté ! Retire le bracelet et <u>réessaie</u> sur la borne 🔁</div></div>
+            </div>
           </div>
         </div>
-        <div class="carte large">
+        <div class="carte dep-joueurs">
           <div class="ligne ins-tete">
             <h2 class="flex">Joueurs <span id="depCompte" class="compte"></span></h2>
-            <button id="btnEcranDepart" class="petit" title="Ouvre une fenêtre à mettre sur le vidéoprojecteur ou la télé">📺 Écran géant</button>
             <div id="depRaz" class="raz"></div>
           </div>
+          <button id="btnEcranDepart" class="petit dep-ecran" title="Ouvre une fenêtre à mettre sur le vidéoprojecteur ou la télé">📺 Écran géant</button>
           <div id="depListe"></div>
         </div>
       </div>
