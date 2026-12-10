@@ -577,3 +577,11 @@ body.maj-en-cours #onglets, body.maj-en-cours header button, body.maj-en-cours .
 .dep-j-nom b { font-size: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
 .dep-j-nom .etiquette { font-size: 13px; padding: 2px 8px; }
 .dep-j .pastilles-eq { flex-basis: 100%; }
+/* 10/12/2026 : cartes de jeu plus hautes, description en texte normal (pas en majuscules) */
+.dep-principal .jeux .jeu { min-height: 220px; justify-content: center; gap: 8px; padding: 18px 14px; }
+.dep-principal .jeu .jeu-ico { font-size: 42px; }
+.dep-principal .jeu b { font-size: 24px; line-height: 1.05; }
+.jeu small { font-family: 'Barlow Condensed', system-ui, sans-serif; font-size: 17px; font-weight: 600; letter-spacing: 0;
+  text-transform: none; line-height: 1.25; }
+.frise { justify-content: center; }
+.dep-principal .dep-ordre { justify-content: center; }

@@ -946,8 +946,7 @@ function rendreDepart() {
     ? `<div class="etapes">
         <div class="etape ${tousPrets ? 'faite' : ''}"><b class="num">1</b><div>Chacun pose son bracelet sur la <b>borne principale ★</b>
           <div class="prets">✅ Prêts : <b>${prets.length} / ${c.joueurs.length}</b>${manquent.length && manquent.length <= 8 ? ` · il manque ${manquent.map((j) => esc(j.nom)).join(', ')}` : ''}</div></div></div>
-        <div class="etape ${tousPrets ? 'active' : ''}"><b class="num">2</b><div>Tout le monde est prêt ? Appuie sur <b>TOP DÉPART</b> :
-          3, 2, 1… <b>GO !</b> (3 bips) et tout le monde part en même temps 🚀</div></div></div>`
+        <div class="etape ${tousPrets ? 'active' : ''}"><b class="num">2</b><div>Tout le monde est prêt ? <b>TOP DÉPART</b> : 3, 2, 1… <b>GO !</b> 🚀</div></div></div>`
     : modeDepart === 'groupe'
     ? '🚦 <b>Départ tous ensemble</b> : c’est parti ! Un retardataire pose son bracelet sur la borne principale pour partir.'
     : `<p>🏃 <b>Chacun son tour</b> : chacun part quand il pose son bracelet sur la <b>borne principale ★</b>.</p>`;
@@ -973,8 +972,7 @@ function rendreDepart() {
         <div class="etapes">
         <div class="etape ${tous ? 'faite' : ''}"><b class="num">1</b><div>Chacun repose son bracelet sur la <b>borne principale ★</b>
           <div class="prets">✅ Prêts pour la 2e manche : <b>${prets2.length} / ${partis2.length}</b>${manquent2.length && manquent2.length <= 8 ? ` · il manque ${manquent2.map((j) => esc(j.nom)).join(', ')}` : ''}</div></div></div>
-        <div class="etape ${tous ? 'active' : ''}"><b class="num">2</b><div>Tout le monde est prêt ? Appuie sur <b>TOP 2e MANCHE</b> :
-          3, 2, 1… <b>GO !</b> 🚀</div></div></div>`;
+        <div class="etape ${tous ? 'active' : ''}"><b class="num">2</b><div>Tout le monde est prêt ? <b>TOP 2e MANCHE</b> : 3, 2, 1… <b>GO !</b> 🚀</div></div></div>`;
       $('#btnTopDepart').hidden = false;
       $('#btnTopDepart').classList.toggle('pulse', tous);
       $('#btnTopDepart').classList.toggle('bloque', !prets2.length);
