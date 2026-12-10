@@ -90,6 +90,19 @@ export class TransportSimule {
         case 'kit_ecrire':
           if (this.carte.role !== 'principale') { err('commande inconnue'); break; }
           this.carte.kit = req.bornes; break;
+        // 10/12/2026 (fw 1.3.4) : la principale garde aussi les joueurs de la course en cours, en morceaux
+        case 'joueurs_lire': {
+          if (this.carte.role !== 'principale') { err('commande inconnue'); break; }
+          const j = this.carte.joueurs || [];
+          rep.total = j.length; if (req.morceau < j.length) rep.texte = j[req.morceau]; break;
+        }
+        case 'joueurs_ecrire':
+          if (this.carte.role !== 'principale') { err('commande inconnue'); break; }
+          if (req.total > 16 || new TextEncoder().encode(req.texte || '').length > 900) { err('joueurs : 16 morceaux, 900 octets max'); break; }
+          if (req.morceau === 0) this.carte.joueursEnCours = [];
+          if (req.total > 0) this.carte.joueursEnCours[req.morceau] = req.texte;
+          if (req.morceau === req.total - 1 || req.total === 0) this.carte.joueurs = this.carte.joueursEnCours.slice(0, req.total);
+          break;
         case 'cle_lire':
           if (this.carte.role !== 'principale') { err('commande inconnue'); break; }
           if (!this.carte.cle) { err('cle du kit absente'); break; }

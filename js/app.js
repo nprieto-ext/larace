@@ -29,6 +29,7 @@ function charger() {
 }
 function enregistrer() {
   try { localStorage.setItem(CLE_STOCKAGE, JSON.stringify(D)); } catch (e) { toast('Enregistrement impossible : ' + e.message); }
+  try { envoyerJoueursSiBesoin(); } catch (e) { /* appli pas encore prête au démarrage */ }
 }
 function kit() { D.kit.bornes ||= {}; return D.kit.bornes; }
 // Les fausses bornes du simulateur (id « SIM… ») n'ont rien à faire dans le vrai kit : elles prendraient la place
@@ -230,6 +231,7 @@ async function apresConnexion() {
   info = await borne.commande('info');
   borne.info = info;
   await synchroKit(info);
+  await synchroJoueurs(info);
   noterBorne(info);
   // Une borne de parcours ne sert qu'à la configuration : on ouvre directement l'onglet Mon kit.
   if (info.role !== 'principale' && ongletActif !== 'kit') ouvrirOnglet('kit');
@@ -288,6 +290,88 @@ async function synchroKit(info) {
   enregistrer();
   const n = bornesParcours().length;
   if (r.enregistre && D.kit.envoye !== avant) toast(`⭐ Kit retrouvé dans la borne principale : ${n} borne${n > 1 ? 's' : ''} de parcours`, 5000);
+}
+// ---------------------------------------------------------------- les joueurs sont gardés dans la borne principale
+// 10/12/2026 (fw 1.3.4) : la principale garde aussi les joueurs de la course en cours (numéro, prénom, équipe), comme
+// le kit. En la branchant sur un autre appareil (tablette, autre PC), l'appli retrouve les inscrits. Les départs,
+// arrivées et classements restent dans l'appli. Texte « LR1 » : en-tête (id de course, dernier numéro, jeu, nom),
+// puis une ligne par joueur ; envoyé en morceaux de 200 caractères (16 au plus), pour passer aussi en Bluetooth.
+// D.joueursSync : la principale avec qui la liste a été échangée ; D.joueursEnvoye : le texte tel qu'il y est.
+const MORCEAU_J = 200, MAX_MORCEAUX_J = 16;
+const propreJ = (t) => String(t ?? '').replace(/[\t\n\r]/g, ' ');
+function texteJoueurs() {
+  const c = D.courses.find((x) => x.id === D.courseActive); if (!c) return '';
+  const tete = ['LR1', c.id, c.dernierNumero || 0, c.mode, propreJ(c.nom)].join('\t');
+  return [tete, ...c.joueurs.map((j) => [j.numero, propreJ(j.equipe), propreJ(j.nom)].join('\t'))].join('\n');
+}
+function lireTexteJoueurs(t) {
+  const [tete, ...l] = (t || '').split('\n'), h = tete.split('\t');
+  if (h[0] !== 'LR1' || !(Number(h[1]) > 0)) return null;
+  return { id: Number(h[1]) >>> 0, dernier: Number(h[2]) || 0, mode: h[3], nom: h.slice(4).join(' ') || 'Ma course',
+    joueurs: l.map((x) => { const [n, eq, ...nom] = x.split('\t'); return { numero: Number(n), equipe: eq || '', nom: nom.join(' ') }; })
+      .filter((j) => j.numero > 0 && j.nom) };
+}
+async function lireJoueursPrincipale() {
+  const r0 = await borne.commande('joueurs_lire', { morceau: 0 });
+  let t = r0.texte || '';
+  for (let m = 1; m < (r0.total || 0); m++) t += (await borne.commande('joueurs_lire', { morceau: m })).texte || '';
+  return r0.total ? t : '';
+}
+async function ecrireJoueursPrincipale(t) {
+  const lettres = Array.from(t), morceaux = [];                 // par caractères entiers (prénoms avec accents, emojis)
+  for (let i = 0; i < lettres.length; i += MORCEAU_J) morceaux.push(lettres.slice(i, i + MORCEAU_J).join(''));
+  if (morceaux.length > MAX_MORCEAUX_J) throw new Error('trop de joueurs pour la borne principale');
+  if (!morceaux.length) return borne.commande('joueurs_ecrire', { morceau: 0, total: 0, texte: '' });
+  for (let m = 0; m < morceaux.length; m++) await borne.commande('joueurs_ecrire', { morceau: m, total: morceaux.length, texte: morceaux[m] });
+}
+// Les joueurs reçus de la principale remplacent ceux de leur course ici (créée si l'appareil ne la connaît pas) ;
+// un joueur déjà connu garde son bracelet et son départ.
+function appliquerJoueurs(p) {
+  let c = D.courses.find((x) => x.id === p.id);
+  if (!c) {
+    c = C.nouvelleCourse(p.nom, { mode: C.MODES[p.mode] ? p.mode : 'chrono' });
+    c.id = p.id; c.bornesAuto = true; D.courses.push(c);
+  }
+  const anciens = new Map(c.joueurs.map((j) => [j.numero, j]));
+  c.joueurs = p.joueurs.map((x) => Object.assign(anciens.get(x.numero) || { uid: null }, x));
+  c.dernierNumero = Math.max(c.dernierNumero || 0, p.dernier, 0, ...c.joueurs.map((j) => j.numero));
+  D.courseActive = c.id;
+}
+async function synchroJoueurs(info) {
+  if (info.role !== 'principale' || !info.id_carte) return;
+  let t;
+  try { t = await lireJoueursPrincipale(); } catch (e) { return; }      // firmware d'avant 1.3.4 : joueurs gardés ici seulement
+  const ici = texteJoueurs(), p = lireTexteJoueurs(t), c = course();
+  // modifiés ici depuis le dernier échange avec CETTE principale, ou course lancée ici : c'est l'appli qui fait foi
+  const modifieIci = D.joueursSync === info.id_carte && ici !== (D.joueursEnvoye ?? '');
+  const enCoursIci = c && c.modeDepart && !c.fin && p && p.id !== c.id;
+  if (p && !modifieIci && !enCoursIci) {
+    if (t !== ici) {
+      appliquerJoueurs(p);
+      toast(`👥 Joueurs retrouvés dans la borne principale : ${p.joueurs.length} inscrit${p.joueurs.length > 1 ? 's' : ''}`, 5000);
+    }
+  } else {
+    try { await ecrireJoueursPrincipale(ici); }
+    catch (e) { if (/trop de joueurs/.test(e.message)) toast('⚠️ Trop de joueurs pour les garder dans la borne principale', 6000); return; }
+  }
+  D.joueursSync = info.id_carte; D.joueursEnvoye = texteJoueurs();
+  borne.info.joueursSync = true;
+  enregistrer();
+  toutRendre();
+}
+// Inscription changée pendant que la principale est branchée : on lui envoie la nouvelle liste (un peu après)
+let minuterieJoueurs = null, envoiJoueurs = Promise.resolve();
+function envoyerJoueursSiBesoin() {
+  try { if (!borne.connectee || !borne.info?.joueursSync || borne.info.id_carte !== D.joueursSync) return; } catch (e) { return; }
+  if (texteJoueurs() === (D.joueursEnvoye ?? '')) return;
+  clearTimeout(minuterieJoueurs);
+  minuterieJoueurs = setTimeout(() => {
+    envoiJoueurs = envoiJoueurs.then(async () => {
+      const t = texteJoueurs();
+      if (t === (D.joueursEnvoye ?? '')) return;
+      try { await ecrireJoueursPrincipale(t); D.joueursEnvoye = t; enregistrer(); } catch (e) { /* au prochain branchement */ }
+    });
+  }, 800);
 }
 // Kit changé pendant que la principale est branchée (borne retirée…) : on lui envoie la nouvelle liste
 let minuterieKit = null;
