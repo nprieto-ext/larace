@@ -585,3 +585,8 @@ body.maj-en-cours #onglets, body.maj-en-cours header button, body.maj-en-cours .
   text-transform: none; line-height: 1.25; }
 .frise { justify-content: center; }
 .dep-principal .dep-ordre { justify-content: center; }
+/* 10/12/2026 : cartes de jeu un peu moins larges (5 visibles) */
+.dep-principal .jeux .jeu { flex-basis: calc((100% - 40px) / 5); }
+@media (max-width: 1500px) { .dep-principal .jeux .jeu { flex-basis: calc((100% - 30px) / 4); } }
+@media (max-width: 1100px) { .dep-principal .jeux .jeu { flex-basis: calc((100% - 20px) / 3); } }
+@media (max-width: 700px) { .dep-principal .jeux .jeu { flex-basis: calc((100% - 10px) / 2); } }
