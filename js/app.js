@@ -2,6 +2,7 @@
 import { Borne, transportDisponible, surBranchement, bluetoothDisponible } from './borne.js';
 import { TransportSimule, empreinteCle } from './sim.js';
 import * as C from './course.js';
+import { creerSons } from './sons.js';
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
@@ -297,18 +298,24 @@ async function synchroKit(info) {
 // arrivées et classements restent dans l'appli. Texte « LR1 » : en-tête (id de course, dernier numéro, jeu, nom),
 // puis une ligne par joueur ; envoyé en morceaux de 200 caractères (16 au plus), pour passer aussi en Bluetooth.
 // D.joueursSync : la principale avec qui la liste a été échangée ; D.joueursEnvoye : le texte tel qu'il y est.
-const MORCEAU_J = 200, MAX_MORCEAUX_J = 16;
+// 14/12/2026 : 120 (au lieu de 200) : une ligne USB trop longue débordait la réception de la borne (avant fw 1.3.8)
+const MORCEAU_J = 120, MAX_MORCEAUX_J = 16;
 const propreJ = (t) => String(t ?? '').replace(/[\t\n\r]/g, ' ');
 function texteJoueurs() {
   const c = D.courses.find((x) => x.id === D.courseActive); if (!c) return '';
-  const tete = ['LR1', c.id, c.dernierNumero || 0, c.mode, propreJ(c.nom)].join('\t');
-  return [tete, ...c.joueurs.map((j) => [j.numero, propreJ(j.equipe), propreJ(j.nom)].join('\t'))].join('\n');
+  // 14/12/2026 : « LR2 » = + le bracelet (uid) de chaque joueur : sur un autre appareil ils ne sont plus « sans bracelet »
+  const tete = ['LR2', c.id, c.dernierNumero || 0, c.mode, propreJ(c.nom)].join('\t');
+  return [tete, ...c.joueurs.map((j) => [j.numero, propreJ(j.equipe), propreJ(j.nom), j.uid || ''].join('\t'))].join('\n');
 }
 function lireTexteJoueurs(t) {
   const [tete, ...l] = (t || '').split('\n'), h = tete.split('\t');
-  if (h[0] !== 'LR1' || !(Number(h[1]) > 0)) return null;
+  if (!['LR1', 'LR2'].includes(h[0]) || !(Number(h[1]) > 0)) return null;
+  const v2 = h[0] === 'LR2';
   return { id: Number(h[1]) >>> 0, dernier: Number(h[2]) || 0, mode: h[3], nom: h.slice(4).join(' ') || 'Ma course',
-    joueurs: l.map((x) => { const [n, eq, ...nom] = x.split('\t'); return { numero: Number(n), equipe: eq || '', nom: nom.join(' ') }; })
+    joueurs: l.map((x) => {
+      const [n, eq, ...r] = x.split('\t'), uid = v2 ? r.pop() : '';
+      return { numero: Number(n), equipe: eq || '', nom: r.join(' '), ...(uid ? { uid } : {}) };
+    })
       .filter((j) => j.numero > 0 && j.nom) };
 }
 async function lireJoueursPrincipale() {
@@ -741,8 +748,8 @@ function montrerFiche(num) {
 // Bracelet valide mais inscrit dans une autre course (autre appareil, autre liste de joueurs) : on le dit clairement
 function texteBraceletInconnu(c, b) {
   if (b.type === 'vierge') return '❓ Bracelet neuf : pas encore inscrit.';
-  if (b.type === 'animateur') return '❓ C’est le bracelet de synchronisation des bornes, pas celui d’un joueur. Réinscris-le ici.';
-  if (b.type !== 'bracelet' || !b.valide) return '❓ Bracelet illisible ou d’un autre kit. Réinscris-le ici.';
+  // 14/12/2026 : « bracelet de synchronisation » était faux la plupart du temps (synchro ratée à moitié) : non reconnu
+  if (b.type !== 'bracelet' || !b.valide) return '❓ Bracelet non reconnu. Réinscris-le ici.';
   if (b.course !== c.id) {
     const autre = D.courses.find((x) => x.id === b.course), j = autre && C.joueur(autre, b.joueur);
     return j ? `❓ Ce bracelet est celui de ${j.nom}, dans une autre course (« ${autre.nom} »). Réinscris-le ici.`
@@ -752,13 +759,31 @@ function texteBraceletInconnu(c, b) {
   if (!j) return `❓ Le joueur de ce bracelet (n°${b.joueur}) n’est plus dans la liste. Réinscris-le ici.`;
   return `❓ Ce bracelet n’est plus celui de ${j.nom} : un autre bracelet a été inscrit à son nom. Réinscris-le ici.`;
 }
+// 14/12/2026 : bracelet d'un joueur abîmé par une synchro ratée à moitié (resté « messager », ou illisible) : il est
+// toujours à ce joueur (même uid), on le lui réécrit au lieu de le refuser (« le bracelet de Louis n'est pas pris au Départ »)
+function joueurAbime(c, b) {
+  if (!c || !b?.uid || (b.type === 'bracelet' && b.valide)) return null;
+  if (AS.ouvert && AS.attente?.startsWith('h-') && HEURE.uid === b.uid) return null;   // c'est le messager en cours
+  return c.joueurs.find((k) => k.uid === b.uid) || null;
+}
+async function reparerBracelet(c, j, b) {
+  try {
+    const r = await borne.surBadge('inscrire', { course: c.id, joueur: C.numeroBracelet(j), depart: j.depart || 0 }, 3000);
+    if (r.badge.uid !== b.uid) return null;
+    ignorerEcho(b.uid); enregistrer();
+    toast(`🔧 Bracelet de ${j.nom} réparé ✅`);
+    return r.badge;
+  } catch (e) { toast(`Bracelet de ${j.nom} à réparer : ${erreurBorne(e)}`, 6000); return null; }
+}
 function joueurDuBracelet(c, b) {
   if (b.type !== 'bracelet' || !b.valide || b.course !== c.id) return null;
   const j = C.joueur(c, b.joueur);
   return j && (!j.uid || j.uid === b.uid) ? j : null;
 }
-function badgeInscription(b) {
+async function badgeInscription(b) {
   const c = course();
+  const k = !joueurDuBracelet(c, b) && joueurAbime(c, b);
+  if (k && await reparerBracelet(c, k, b)) { montrerFiche(k.numero); return; }
   const j = joueurDuBracelet(c, b);
   message('#insMessage', '', '');
   // en bulle en bas (qui s'en va toute seule) ; tout le reste (neuf, autre course, ancien messager, abîmé) = non enregistré
@@ -1095,7 +1120,13 @@ async function badgeDepart(b) {
   // 09/12/2026 : bracelet pas inscrit (vierge, autre course, joueur supprimé) : petite bulle en bas
   const inconnu = () => { message('#depMessage', '', ''); toast(texteBraceletInconnu(c, b), 6000); };
   const j = joueurDuBracelet(c, b);
-  if (!j) return inconnu();
+  if (!j) {
+    const k = joueurAbime(c, b);
+    if (!k) return inconnu();
+    departEnCours = true;
+    const nb = await reparerBracelet(c, k, b).finally(() => { departEnCours = false; });
+    return nb ? badgeDepart(nb) : undefined;
+  }
   if (enManche2(c, j, b)) return badgeDepartManche2(c, j, b, pose);
   // course finie (tout le monde arrivé ou arrêtée) : poser un bracelet au départ lance une nouvelle course
   if (c.fin) { if (!await nouvelleCourseApresFin()) return; }
@@ -1345,7 +1376,12 @@ setInterval(rendreChronoJeu, 1000);
 let audio = null;
 document.addEventListener('pointerdown', () => {
   try { audio ??= new (window.AudioContext || window.webkitAudioContext)(); if (audio.state === 'suspended') audio.resume(); } catch (e) { /* pas de son */ }
+  sonsEcran.pret();
 }, true);
+// 14/12/2026 : bruitages du podium. L'écran géant les joue lui-même s'il a le droit ; sinon (pas encore de clic dans sa
+// fenêtre) il demande à l'appli, qui est sur le même PC : le son sort des mêmes haut-parleurs.
+const sonsEcran = creerSons();
+canalEcran?.addEventListener('message', (e) => { if (e.data?.cmd === 'son') sonsEcran.jouer(e.data.nom, e.data.arg); });
 function sonnerieFin() {
   if (!audio) return;
   const t0 = audio.currentTime + 0.05;
@@ -1729,8 +1765,8 @@ $('#kit').onclick = (e) => {
 
 // ---- fenêtre « Branche ta borne » : une seule borne à la fois
 const AS = { ouvert: false, mode: 'ajout', numero: 0, attente: 'branche', msg: '', fait: null, cible: null, ancienne: false };
-function ouvrirAjout(mode, cible = null) {
-  Object.assign(AS, { ouvert: true, mode, numero: mode === 'principale' ? 0 : prochainNumeroBorne(), attente: 'branche', msg: '',
+function ouvrirAjout(mode, cible = null, numero = 0) {
+  Object.assign(AS, { ouvert: true, mode, numero: mode === 'principale' ? 0 : numero || prochainNumeroBorne(), attente: 'branche', msg: '',
     fait: null, cible, ancienne: mode === 'principale' && !!principale() });
   $('#assistant').hidden = false;
   rendreAssistant();
@@ -1763,11 +1799,27 @@ function rendreAssistant() {
   let h = '';
   const nomCible = cible && (cible.role === 'principale' ? 'borne principale' : `borne ${cible.numero}`);
   if (AS.attente === 'menu' && cible) {
+    // 11/12/2026 : menu d'une borne = mise à jour, changer de numéro, principale, retirer
+    const ici = borne.connectee && borne.info?.id_carte === cible.id;
+    const vieux = majDispo && cible.fw && cible.fw < majDispo.version;
+    const maj = ici && majPossible() ? `<button class="grand vert" data-as="maj">🔄 Mettre à jour (v${texteVersion(borne.info.fw)} → v${texteVersion(majDispo.version)})</button>`
+      : vieux ? `<p class="as-texte">🔄 Mise à jour dispo (v${texteVersion(cible.fw)} → v${texteVersion(majDispo.version)}) : ${ici && transportDisponible() === 'webserial'
+        ? 'pas possible ici.' : 'branche-la sur un ordinateur (Chrome) avec le câble USB.'}</p>` : '';
     h = `<div class="as-illus pop">${jeton(cible)}</div><div class="as-titre">${cible.role === 'principale' ? 'Borne principale' : `Borne ${cible.numero}`}</div>
-      <div class="as-actions">
-        ${cible.role !== 'principale' ? `${enDouble(cible) ? `<button class="grand" data-as="renumeroter">🔢 Lui donner le n° ${prochainNumeroBorne()}</button>` : ''}
+      ${cible.fw ? `<p class="as-texte"><small>firmware v${texteVersion(cible.fw)}${vieux ? '' : ' ✓ à jour'}</small></p>` : ''}
+      ${maj}
+      <div class="as-actions as-colonne">
+        ${cible.role !== 'principale' ? `<button class="grand" data-as="numeros">🔢 Changer de numéro${enDouble(cible) ? ' (numéro en double !)' : ''}</button>
           <button class="grand" data-as="faire-principale">★ En faire la borne principale</button>` : ''}
         <button class="grand danger" data-as="retirer">🗑️ Retirer du kit</button></div>`;
+  } else if (AS.attente === 'numeros' && cible) {
+    // tous les numéros libres (et le suivant) : on la branche ensuite pour lui écrire le nouveau numéro
+    const pris = new Set(bornesParcours().filter((k) => k.id !== cible.id).map((k) => k.numero));
+    const max = Math.max(10, cible.numero || 0, ...pris) + 1, libres = [];   // au moins jusqu’à 11
+    for (let n = 1; n <= max; n++) if (!pris.has(n) && n !== cible.numero) libres.push(n);
+    h = `<div class="as-illus">${jeton(cible)}</div><div class="as-titre">Borne ${cible.numero} → quel numéro ?</div>
+      <div class="as-numeros">${libres.map((n) => `<button class="as-num" data-as="renum" data-n="${n}">${jeton({ numero: n }, true)}<b>Borne ${n}</b></button>`).join('')}</div>
+      <div class="as-actions"><button class="grand discret" data-as="menu" style="flex:1">‹ Retour</button></div>`;
   } else if (AS.attente === 'retirer' && cible) {
     h = `<div class="as-illus">${jeton(cible)}</div><div class="as-titre">Retirer la ${nomCible} ?</div>
       <p class="as-texte">Elle disparaît de la liste. Tu pourras la rajouter en la rebranchant.</p>
@@ -1853,6 +1905,13 @@ $('#assistant').onclick = async (ev) => {
   }
   if (a === 'retirer-oui') { delete kit()[AS.cible]; enregistrer(); toast('Borne retirée du kit'); return fermerAssistant(); }
   if (a === 'renumeroter') return ouvrirAjout('numero', AS.cible);
+  if (a === 'numeros') { AS.attente = 'numeros'; return rendreAssistant(); }
+  if (a === 'renum') {
+    // la carte doit être branchée pour changer de numéro ; si c'est déjà la bonne, on y va tout de suite
+    if (borne.connectee && transportDisponible() !== 'natif' && !simulateur && borne.info?.id_carte !== AS.cible) await borne.deconnecter();
+    return ouvrirAjout('numero', AS.cible, Number(b.dataset.n));
+  }
+  if (a === 'maj') { fermerAssistant(); return lancerMaj(); }
   if (a === 'faire-principale') {
     // la carte doit être branchée pour changer de rôle ; si c'est déjà la bonne, on y va tout de suite
     if (borne.connectee && transportDisponible() !== 'natif' && !simulateur && borne.info?.id_carte !== AS.cible) await borne.deconnecter();
@@ -1901,16 +1960,18 @@ async function attendreMessager() {
     AS.pris = null;
     const bat = course()?.mode === 'battle';
     // battle : le temps de jeu part aussi (fin = durée en s) : les bornes redeviennent blanches toutes seules à la fin (fw 4.4)
-    const p = await borne.surBadge('carte', { heure: true, effacer_cr: true, jeu: bat ? 1 : 0, lumiere: 1,
+    // 11/12/2026 : bracelet attendu 3 s, mais jusqu'à 15 s pour l'écrire (effacer les comptes rendus prenait du temps :
+    // « la borne ne répond pas » alors qu'elle écrivait encore)
+    const p = await borne.commande('carte', { heure: true, effacer_cr: true, jeu: bat ? 1 : 0, lumiere: 1,
       ...(bat ? { fin: (course().limiteMin || 5) * 60, ramassage: 0 } : {}),
-      couleur: bat ? [255, 255, 255] : [0, 0, 255], allumer: true }, 3000);
+      couleur: bat ? [255, 255, 255] : [0, 0, 255], allumer: true, delai_ms: 3000 }, { delaiMs: 11000 });
     ignorerEcho(p.badge.uid);
     Object.assign(HEURE, { uid: p.badge.uid, vues: new Set() });
     AS.attente = 'h-tour'; AS.msg = '';
     borne.commande('bip', { type: 'ok' }).catch(() => {});
     rendreAssistant();
   } catch (e) {
-    if (!/aucun badge/.test(e.message)) { AS.msg = erreurBorne(e); rendreAssistant(); await new Promise((ok) => setTimeout(ok, 1500)); }
+    if (!/aucun badge/.test(e.message)) { AS.msg = /ecriture/.test(e.message) ? 'Bracelet retiré trop vite : repose-le et ne bouge plus jusqu’au bip ✋' : erreurBorne(e); rendreAssistant(); await new Promise((ok) => setTimeout(ok, 800)); }
   } finally {
     HEURE.attente = false;
     if (AS.ouvert && AS.attente === 'h-poser') setTimeout(attendreMessager, 300);   // on attend encore un badge

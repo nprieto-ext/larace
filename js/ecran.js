@@ -3,6 +3,7 @@
 // Commandes depuis l'appli (BroadcastChannel « larace-ecran ») : {cmd: 'reveler'} et {cmd: 'attente'} ;
 // le bouton « Voir les résultats » de l'écran lui-même fait la même chose.
 import * as C from './course.js';
+import { creerSons } from './sons.js';
 
 const CLE_STOCKAGE = 'larace.v1';
 // 09/12/2026 : UN SEUL écran géant pour toute la course. Il suit la course tout seul :
@@ -67,20 +68,41 @@ function rendreAttente() {
       <p class="sous">${mi ? '⏸️ Pose ton bracelet à l’arrivée, puis au départ pour la 2e manche' : enCours ? '🏁 Pose ton bracelet à l’arrivée' : 'Les résultats arrivent…'}</p>
       ${enCours && finJeu(c) ? `<div id="resteJeu" class="reste-jeu">${texteReste(c)}</div>` : ''}
       ${enCours ? ordreEcran(c) : ''}
-      <div class="compteurs">
+      <div class="mi-ligne"><div class="compteurs">
         ${mi ? `<div><b>${revenus}<small> / ${inscrits}</small></b><span>revenu${revenus > 1 ? 's' : ''}</span></div>`
           : `<div><b>${arrives}<small> / ${inscrits}</small></b><span>arrivé${arrives > 1 ? 's' : ''}</span></div>`}
-      </div>
-      ${c?.joueurs.length ? `<div class="dj-grille">${c.joueurs.map((j) => {
+      </div>${mi ? topMiTemps(c, revenus >= inscrits) : ''}</div>
+      ${c?.joueurs.length ? `<div class="dj-grille" style="--fs:${tailleGrille(c)}vh">${c.joueurs.map((j) => {
         const a = c.arrivees[j.numero], t = a && c.mode !== 'battle' ? C.resultat(c, a, j.numero).temps : null;
         const m = !a && mi && c.miTemps[j.numero];
-        return `<div class="dj ${a || m ? 'ok' : ''}">${avatar(j, 64)}<b>${esc(j.nom)}</b>${a ? `<span>🏁${t != null ? ` ${C.formatTemps(t)}` : ''}</span>` : m ? '<span>⏸️</span>' : ''}</div>`;
+        return `<div class="dj ${a || m ? 'ok' : ''}">${avatar(j, tailleAvatar(c))}<b>${esc(j.nom)}</b>${a ? `<span>🏁${t != null ? ` ${C.formatTemps(t)}` : ''}</span>` : m ? `<span>⏸️${texteManche1(c, m, j.numero)}</span>` : ''}</div>`;
       }).join('')}</div>` : ''}
       <button id="voir" class="gros">🏆 Voir les résultats</button>
     </div>`;
 }
+// 14/12/2026 : mi-temps du Parcours imposé en 2 manches : le résultat de la 1re manche de chacun, et le top 3 provisoire
+// (dès que 3 joueurs ont fini la 1re manche, ou quand tout le monde est revenu). Pas de podium : il reste pour la fin.
+function texteManche1(c, mi, numero) {
+  if (c.mode !== 'manches') return '';
+  const r = C.resultatManche1(c, mi, numero);
+  return r.ordreOk >= r.ordre.length && r.temps != null ? ` ${C.formatTemps(r.temps)}` : ` ${r.ordreOk}/${r.ordre.length} bornes`;
+}
+function topMiTemps(c, tousRevenus) {
+  if (c.mode !== 'manches') return '';
+  const finis = c.joueurs.filter((j) => c.miTemps[j.numero])
+    .map((j) => ({ j, r: C.resultatManche1(c, c.miTemps[j.numero], j.numero) }))
+    .filter((x) => x.r.ordreOk >= x.r.ordre.length && x.r.temps != null)
+    .sort((a, b) => a.r.temps - b.r.temps);
+  if (finis.length < 3 && !(tousRevenus && finis.length)) return '';
+  return `<div class="mi-top"><div class="mi-titre">${tousRevenus ? 'En tête après la 1re manche' : 'En tête pour l’instant'}</div>
+    ${finis.slice(0, 3).map((x, i) => `<div class="mi-j">${MEDAILLES[i + 1]} ${avatar(x.j, 40)}<b>${esc(x.j.nom)}</b><span>⏱️ ${C.formatTemps(x.r.temps)}</span></div>`).join('')}
+    <div class="mi-sous">Tout peut encore changer !</div></div>`;
+}
 window.addEventListener('storage', (e) => { if (e.key === CLE_STOCKAGE) rendre(); });
 
+// 14/12/2026 : les prénoms rapetissent avec le nombre de joueurs : tout le monde reste à l'écran
+const tailleGrille = (c) => { const n = c?.joueurs.length || 0; return n <= 8 ? 4.6 : n <= 12 ? 3.8 : n <= 18 ? 3.1 : n <= 28 ? 2.5 : 2; };
+const tailleAvatar = (c) => Math.round(innerHeight * tailleGrille(c) * 0.0135);
 function avatar(j, taille) {
   const c = COULEURS_AVATAR[(j.numero - 1) % COULEURS_AVATAR.length];
   return `<span class="avatar" style="--ac:${c};width:${taille}px;height:${taille}px;font-size:${Math.round(taille * .6)}px">${esc((j.nom || '?')[0].toUpperCase())}</span>`;
@@ -131,44 +153,111 @@ function lignesResultats(c) {
       detail: `${e.bornes.length} borne${e.bornes.length > 1 ? 's' : ''} · ${e.captures} capture${e.captures > 1 ? 's' : ''}` }));
   }
   const score = C.aPoints(c);
-  return C.classement(c).map((l) => ({ rang: l.rang, nom: l.joueur.nom, j: l.joueur, explic: explication(c, l),
+  // 14/12/2026 : tout le monde à l'écran, même ceux qui ne sont pas (encore) passés à l'arrivée
+  const pasArrives = c.joueurs.filter((j) => !c.arrivees[j.numero])
+    .map((j) => ({ rang: null, nom: j.nom, j, explic: [PARTICIPE], points: 1, detail: 'pas arrivé' }));
+  return [...C.classement(c).map((l) => ({ rang: l.rang, nom: l.joueur.nom, j: l.joueur, explic: explication(c, l),
     points: score ? Math.max(l.r.total, 1) : pointsRang(l.rang),
     detail: [l.r.temps != null ? `⏱️ ${C.formatTemps(l.r.temps)}` : '', l.rang ? '' : 'non classé',
-      !l.rang && l.r.manquantes.length ? `manque la borne ${l.r.manquantes.join(', ')}` : ''].filter(Boolean).join(' · ') }));
+      !l.rang && l.r.manquantes.length ? `manque la borne ${l.r.manquantes.join(', ')}` : ''].filter(Boolean).join(' · ') })), ...pasArrives];
 }
 
+// 14/12/2026 : PODIUM. 3, 2, 1, puis tous les participants à partir du 4e apparaissent dans une grille (tout le monde
+// reste visible), puis le podium se dévoile marche par marche : 3e, 2e et enfin le 1er, avec roulement de tambour,
+// musique de suspense, fanfare et applaudissements.
+const sons = creerSons();
+['pointerdown', 'keydown'].forEach((ev) => document.addEventListener(ev, () => sons.pret(), true));
+let sonIci = false;                                   // le son marche dans cette fenêtre (sinon l'appli le joue)
+function son(nom, arg) {
+  if (sons.coupe) return;
+  if (!(sonIci && sons.jouer(nom, arg))) canal?.postMessage({ cmd: 'son', nom, arg });
+}
+function rendreBoutonSon() { $('#son').textContent = sons.coupe ? '🔇' : '🔊'; }
+$('#son').onclick = () => { sons.couper(!sons.coupe); if (sons.coupe) canal?.postMessage({ cmd: 'son', nom: 'stop' }); rendreBoutonSon(); };
+rendreBoutonSon();
+
+function carteAutre(l, taille) {
+  return `<div class="autre" hidden><span class="rg">${l.rang || '·'}</span>
+    ${l.j ? avatar(l.j, taille) : `<span class="ico-eq" style="background:${l.couleur}">${l.ico}</span>`}
+    <span class="qui"><b>${esc(l.nom)}</b>${l.detail ? `<small>${esc(l.detail)}</small>` : ''}</span>
+    <span class="pt">${l.points}<small> pt${l.points > 1 ? 's' : ''}</small></span></div>`;
+}
+function gagnant(l, nb) {
+  const t = Math.round(innerHeight * (nb > 1 ? 0.07 : l.rang === 1 ? 0.11 : 0.085));
+  return `<div class="gagnant">${l.j ? avatar(l.j, t) : `<span class="ico-eq grand" style="background:${l.couleur}">${l.ico}</span>`}
+    <b>${esc(l.nom)}</b><span class="pts">${l.points} pt${l.points > 1 ? 's' : ''}</span>
+    ${l.detail ? `<small>${esc(l.detail)}</small>` : ''}</div>`;
+}
 async function reveler() {
   const id = ++revelation;                 // relancer arrête la révélation en cours et recommence à 3, 2, 1
   etat = 'revele';
+  son('stop');
+  sonIci = await sons.reveiller();
   const c = course();
   const lignes = c ? lignesResultats(c) : [];
   const s = $('#scene');
+  const fini = () => id !== revelation;
   for (const n of [3, 2, 1]) {
-    if (id !== revelation) return;
+    if (fini()) return;
     s.innerHTML = `<div class="decompte"><span class="chiffre">${n}</span></div>`;
+    son('tic');
     await pause(1000);
   }
-  if (id !== revelation) return;
+  if (fini()) return;
   if (!lignes.length) { s.innerHTML = '<div class="attente"><h1>Pas encore de résultats</h1><p class="sous">Personne n’a posé son bracelet à l’arrivée.</p></div>'; return; }
-  s.innerHTML = `<div class="resultats"><h1>${c.mode === 'battle' ? 'Classement des équipes' : 'Classement'}</h1><p class="bareme">${esc(bareme(c))}</p><ol id="liste"></ol></div>`;
-  const liste = $('#liste');
-  // du dernier au premier ; on ajoute chaque ligne EN HAUT : à la fin, le 1er est en haut de la liste
-  for (let i = lignes.length - 1; i >= 0; i--) {
-    if (id !== revelation) return;
-    const l = lignes[i], dernier = i === lignes.length - 1 && lignes.length > 1, podium = l.rang && l.rang <= 3;
-    const li = document.createElement('li');
-    li.className = `ligne ${podium ? 'podium p' + l.rang : ''}`;
-    li.innerHTML = `<span class="rang">${l.rang ? (MEDAILLES[l.rang] || l.rang) : '·'}</span>
-      ${l.j ? avatar(l.j, podium ? 74 : 56) : `<span class="ico-eq" style="background:${l.couleur}">${l.ico}</span>`}
-      <span class="qui"><b>${esc(l.nom)}</b>${l.detail ? `<small>${esc(l.detail)}</small>` : ''}${l.explic?.length ? `<span class="explic">${l.explic.map((x) => `<i>${esc(x)}</i>`).join('')}</span>` : ''}</span>
-      <span class="valeur">${l.points} <small>pt${l.points > 1 ? 's' : ''}</small></span>`;
-    liste.prepend(li);
-    if (l.rang === 1) confettis();
-    // crescendo : on prend son temps pour le podium, et plus encore pour le 1er
-    await pause(l.rang === 1 ? 0 : l.rang === 2 ? 2600 : l.rang === 3 ? 2200 : dernier ? 2200 : lignes.length > 12 ? 900 : 1500);
+
+  const marches = { 1: [], 2: [], 3: [] }, autres = [];
+  for (const l of lignes) (l.rang >= 1 && l.rang <= 3 ? marches[l.rang] : autres).push(l);
+  // grille des autres : colonnes et taille selon le nombre, pour que TOUT LE MONDE tienne à l'écran
+  const n = autres.length, cols = n <= 3 ? Math.max(n, 1) : n <= 8 ? 4 : n <= 15 ? 5 : 6, rangs = Math.ceil(n / cols) || 1;
+  const h = Math.min(8, 34 / rangs);
+  s.innerHTML = `<div class="res ${n ? '' : 'seul'}">
+      <h1>${c.mode === 'battle' ? 'Classement des équipes' : 'Classement'}</h1>
+      <p class="bareme">${esc(bareme(c))}</p>
+      <div class="annonce-podium" id="annoncePodium"></div>
+      <div class="podium">${[2, 1, 3].map((r) => `<div class="marche m${r}">
+          <div class="sur" id="sur${r}">${marches[r].length ? '<div class="mystere">?</div>' : ''}</div>
+          <div class="bloc"><span>${MEDAILLES[r]}</span><b>${r}</b></div></div>`).join('')}</div>
+      ${n ? `<div class="autres" style="--cols:${cols};--h:${h}vh">${autres.map((l) => carteAutre(l, Math.round(innerHeight * h * 0.0068))).join('')}</div>` : ''}
+    </div>`;
+  const annonce = (t) => { const e = $('#annoncePodium'); e.textContent = t; e.classList.remove('vu'); void e.offsetWidth; e.classList.add('vu'); };
+
+  // 1) les autres, du dernier au 4e (chacun à sa place dans la grille)
+  if (n) {
+    const pas = Math.max(350, Math.min(1100, 9000 / n));
+    annonce('Bravo à tous les participants !');
+    son('pulsation', (n * pas) / 1000 + 0.5);
+    const cartes = [...s.querySelectorAll('.autre')];
+    for (let i = n - 1; i >= 0; i--) {
+      if (fini()) return;
+      cartes[i].hidden = false; cartes[i].classList.add('entre');
+      son('pop');
+      await pause(pas);
+    }
+    await pause(900);
+  }
+  // 2) le podium, marche par marche
+  const textes = { 3: 'En 3e place…', 2: 'En 2e place…', 1: c.mode === 'battle' ? 'Et l’équipe gagnante est…' : 'Et le grand vainqueur est…' };
+  const durees = { 3: 2.4, 2: 3, 1: 4.5 };
+  for (const r of [3, 2, 1]) {
+    if (fini()) return;
+    if (!marches[r].length) continue;
+    annonce(textes[r]);
+    const sur = $('#sur' + r);
+    sur.querySelector('.mystere')?.classList.add('tremble');
+    son('roulement', durees[r]);
+    if (r === 1) son('suspense', durees[r]);
+    await pause(durees[r] * 1000);
+    if (fini()) return;
+    son('tada', r);
+    sur.innerHTML = marches[r].map((l) => gagnant(l, marches[r].length)).join('');
+    sur.classList.add('revele');
+    $('.m' + r).classList.add('allume');
+    if (r === 1) { annonce(`🏆 ${marches[1].map((l) => l.nom).join(' & ')} !`); confettis(); setTimeout(() => { if (!fini()) confettis(); }, 1800); }
+    await pause(r === 1 ? 0 : 1600);
   }
 }
-function attente() { revelation++; etat = 'attente'; file.length = 0; occupe = false; rendre(); }
+function attente() { revelation++; etat = 'attente'; file.length = 0; occupe = false; son('stop'); rendre(); }
 
 function confettis() {
   for (let i = 0; i < 160; i++) {
@@ -187,6 +276,7 @@ function confettis() {
 document.addEventListener('click', (e) => { if (e.target.closest('#voir')) reveler(); });
 document.addEventListener('keydown', (e) => {          // télécommande de présentation / clavier
   if (e.key === 'Escape') attente();
+  else if (e.key === 'm' || e.key === 'M') $('#son').click();
   else if ([' ', 'Enter', 'ArrowRight', 'PageDown'].includes(e.key)) reveler();
 });
 canal?.addEventListener('message', (e) => {
@@ -231,8 +321,8 @@ function rendreDepartEcran() {
       <p class="sous">Pose ton bracelet sur la borne principale ★</p>
       ${ordreEcran(c)}
       <div class="compteurs"><div><b>${prets.length}<small> / ${c.joueurs.length}</small></b><span>prêts</span></div></div>
-      <div class="dj-grille">${c.joueurs.map((j) => { const ok = prets.includes(j);
-        return `<div class="dj ${ok ? 'ok' : ''}">${avatar(j, 64)}<b>${esc(j.nom)}</b>${ok ? '<span>✅</span>' : ''}</div>`; }).join('')}</div>
+      <div class="dj-grille" style="--fs:${tailleGrille(c)}vh">${c.joueurs.map((j) => { const ok = prets.includes(j);
+        return `<div class="dj ${ok ? 'ok' : ''}">${avatar(j, tailleAvatar(c))}<b>${esc(j.nom)}</b>${ok ? '<span>✅</span>' : ''}</div>`; }).join('')}</div>
     </div>`;
 }
 async function annoncer({ numero, nom, pret, quoi }) {
