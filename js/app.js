@@ -79,6 +79,9 @@ function tirerOrdre2(c) {
 function course() {
   const c = D.courses.find((x) => x.id === D.courseActive) || null;
   if (c) {
+    // 16/12/2026 : ce qui est recalculé ici (bornes, ordre, ordre de la 2e manche) est ENREGISTRÉ, sinon l'écran
+    // externe (qui lit le localStorage) montrait un autre ordre que l'appli à la mi-temps
+    const avant = JSON.stringify([c.bornes, c.ordre, c.ordre2, c.bornesAuto]);
     if (c.bornesAuto === undefined) c.bornesAuto = JSON.stringify(c.bornes) === '[1,2,3,4,5]';
     if (c.bornesAuto && typeof kit === 'function') {
       const n = bornesParcours().map((k) => k.numero).filter((x) => x > 0);
@@ -91,6 +94,9 @@ function course() {
     if (c.mode === 'manches' && !c.departManche2) {
       const o1 = C.ordreImpose(c), o2 = c.ordre2 || [];
       if (JSON.stringify(C.ordreManche2(c)) !== JSON.stringify(o2) || (o1.length > 1 && o2[0] === o1[o1.length - 1])) c.ordre2 = tirerOrdre2(c);
+    }
+    if (JSON.stringify([c.bornes, c.ordre, c.ordre2, c.bornesAuto]) !== avant) {
+      try { localStorage.setItem(CLE_STOCKAGE, JSON.stringify(D)); } catch (e) { /* plein : enregistrer() le dira */ }
     }
   }
   return c;
