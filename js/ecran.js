@@ -144,6 +144,30 @@ function bareme(c) {
   if (c.mode === 'score') return '🧭 Chaque borne : 1er à la trouver +10 · 2e +5 · 3e +2 · ensuite +1';
   return '🏁 1er = 10 pts · 2e = 5 pts · 3e = 2 pts · ensuite 1 pt';
 }
+// 16/12/2026 : 2 manches, avant le TOP 2e manche : le classement de la 1re manche (comme l'onglet Arrivée de l'appli).
+// Avant, l'écran prenait les arrivées finales (aucune à la mi-temps) : tout le monde à 1 point.
+function classementMiTemps(c) { return C.deuxManches(c) && !c.departManche2 && !Object.keys(c.arrivees).length && Object.keys(c.miTemps || {}).length > 0; }
+function lignesMiTemps(c) {
+  const orient = c.mode === 'orient2';
+  const complet = (m) => m.ordreOk >= m.ordre.length && m.temps != null;
+  const l = c.joueurs.filter((j) => c.miTemps[j.numero]).map((j) => ({ j, m: C.resultatManche1(c, c.miTemps[j.numero], j.numero) }))
+    .sort(orient ? (a, b) => (b.m.points - a.m.points) || ((a.m.temps ?? 1e9) - (b.m.temps ?? 1e9))
+      : (a, b) => (complet(b.m) - complet(a.m)) || ((a.m.temps ?? 1e9) - (b.m.temps ?? 1e9)));
+  let rang = 0, prec = null;
+  const lignes = l.map(({ j, m }, i) => {
+    let r = null;
+    if (orient ? m.points > 0 : complet(m)) { if (!orient || prec === null || m.points !== prec) rang = i + 1; r = rang; prec = m.points; }
+    const points = orient ? Math.max(m.points || 0, 1) : pointsRang(r);
+    const explic = orient ? [`⏸️ Manche 1 +${m.points || 0}`] : [r ? `${MEDAILLES[r] || ''} ${ORDINAL(r)} = ${pts(points)}`.trim() : PARTICIPE];
+    const detail = [m.temps != null ? `⏱️ ${C.formatTemps(m.temps)}` : '',
+      orient ? `${Object.keys(m.parBorne || {}).length} borne${Object.keys(m.parBorne || {}).length > 1 ? 's' : ''}`
+        : complet(m) ? '' : `arrêté à la borne ${m.ordre[m.ordreOk]}`].filter(Boolean).join(' · ');
+    return { rang: r, nom: j.nom, j, explic, points, detail };
+  });
+  const pasRevenus = c.joueurs.filter((j) => !c.miTemps[j.numero])
+    .map((j) => ({ rang: null, nom: j.nom, j, explic: [PARTICIPE], points: 1, detail: 'pas encore revenu' }));
+  return [...lignes, ...pasRevenus];
+}
 function lignesResultats(c) {
   if (c.mode === 'battle') {
     const bt = C.battle(c, Math.min(maintenant(), c.fin || Infinity));
@@ -152,6 +176,7 @@ function lignesResultats(c) {
       explic: e.bornes.length ? [`🏰 ${e.bornes.length} borne${e.bornes.length > 1 ? 's' : ''} × 10 = ${pts(e.points)}`] : [PARTICIPE],
       detail: `${e.bornes.length} borne${e.bornes.length > 1 ? 's' : ''} · ${e.captures} capture${e.captures > 1 ? 's' : ''}` }));
   }
+  if (classementMiTemps(c)) return lignesMiTemps(c);
   const score = C.aPoints(c);
   // 14/12/2026 : tout le monde à l'écran, même ceux qui ne sont pas (encore) passés à l'arrivée
   const pasArrives = c.joueurs.filter((j) => !c.arrivees[j.numero])
@@ -212,7 +237,7 @@ async function reveler() {
   const n = autres.length, cols = n <= 3 ? Math.max(n, 1) : n <= 8 ? 4 : n <= 15 ? 5 : 6, rangs = Math.ceil(n / cols) || 1;
   const h = Math.min(8, 34 / rangs);
   s.innerHTML = `<div class="res ${n ? '' : 'seul'}">
-      <h1>${c.mode === 'battle' ? 'Classement des équipes' : 'Classement'}</h1>
+      <h1>${c.mode === 'battle' ? 'Classement des équipes' : classementMiTemps(c) ? 'Classement de la 1re manche' : 'Classement'}</h1>
       <p class="bareme">${esc(bareme(c))}</p>
       <div class="annonce-podium" id="annoncePodium"></div>
       <div class="podium">${[2, 1, 3].map((r) => `<div class="marche m${r}">
