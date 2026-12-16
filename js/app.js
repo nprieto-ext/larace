@@ -462,7 +462,7 @@ function surBadge(evt) {
 
 // ---------------------------------------------------------------- en-tête : courses
 // Version de l'appli (affichée à côté du nom, en haut)
-const VERSION_APPLI = '0.5';
+const VERSION_APPLI = '0.6';
 // Mise à jour du firmware : version publiée (web/firmware/version.json) ; majEnCours = {p: 0..1, texte} pendant l'écriture
 let majDispo = null, majEnCours = null;
 $('#versionAppli').textContent = 'v' + VERSION_APPLI;
